@@ -4,7 +4,7 @@
 
 - **Git 원격 저장소:** https://github.com/duksan-info/Duksan-Global-Portal
 - **운영(LIVE) 서버 IP:** `192.168.200.63` (Hyper-V `GLOBAL VM`)
-- **DB 연결:** **없음 (DB 미연결 원칙)** — 비밀번호·토큰·DB 접속 정보를 일절 저장하거나 수집하지 않습니다.
+- **인증 및 권한:** 영림원 ERP 계정(`EXEC dbo.DuksanBI_USER`) 로그인 + `dbo.DuksanBI_GlobalServiceAccess` 테이블 기반 사용자별 서비스 접근 제어 (`DUKSAN Portal` 관리자/시스템 메뉴에서 관리)
 
 ---
 
@@ -12,7 +12,7 @@
 
 | 서비스 | 역할 | 연결 URL | 상태 |
 | :--- | :--- | :--- | :---: |
-| **덕산 포탈 (`portal`)** | 통합 업무 시스템 (`DUKSAN-Portal`, 구 DuksanBI 계승) | `http://192.168.200.64:3000` | 연결됨 |
+| **덕산 포탈 (`portal`)** | 통합 업무 시스템 (`DUKSAN-Portal`, 구 DuksanBI 계승) | 로컬 테스트: `http://127.0.0.1:3000`<br>운영 전환 시: `http://192.168.200.64:3000` | 연결됨 |
 | **DUKSAN BI (`bi`)** | 데이터 분석·경영 리포트 (`DuksanBI`) | `http://192.168.200.65:3000` | 연결됨 |
 | **Duksan WMS (`wms`)** | 창고·입출고·재고 관리 시스템 | `http://220.88.54.66:28080/` | 연결됨 |
 

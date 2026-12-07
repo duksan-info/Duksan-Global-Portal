@@ -12,5 +12,9 @@
     "prod:stop": "pm2 stop ecosystem.config.cjs",
     "prod:status": "pm2 status",
     "prod:logs": "pm2 logs"
+  },
+  "dependencies": {
+    "dotenv": "^18.0.10",
+    "mssql": "^12.8.4"
   }
 }
