@@ -1,0 +1,16 @@
+{
+  "name": "duksan-global-portal",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/serve.mjs",
+    "start": "node scripts/serve.mjs",
+    "check": "node --check public/app.js && node --check public/config.js && node --check scripts/serve.mjs",
+    "prod:start": "pm2 start ecosystem.config.cjs",
+    "prod:restart": "pm2 restart ecosystem.config.cjs --update-env",
+    "prod:stop": "pm2 stop ecosystem.config.cjs",
+    "prod:status": "pm2 status",
+    "prod:logs": "pm2 logs"
+  }
+}
