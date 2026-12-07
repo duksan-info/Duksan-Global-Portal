@@ -63,10 +63,9 @@ pm2.cmd restart duksan-global-portal --update-env
 ```javascript
 window.DUKSAN_CONFIG = {
   portal: "http://192.168.200.64:3000",
-  bi: "",
+  bi: "http://192.168.200.65:3000",
   wms: "http://220.88.54.66:28080/"
 };
 ```
 
-- `bi` 주소가 확정되면 해당 값만 입력 후 커밋·배포하면 **DUKSAN BI 접속** 버튼이 자동 활성화됩니다.
 - 향후 사내 HTTPS 인증서/도메인 도입 시 `https://...` 주소로 교체하면 동일하게 동작합니다.

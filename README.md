@@ -13,7 +13,7 @@
 | 서비스 | 역할 | 연결 URL | 상태 |
 | :--- | :--- | :--- | :---: |
 | **덕산 포탈 (`portal`)** | 통합 업무 시스템 (`DUKSAN-Portal`, 구 DuksanBI 계승) | `http://192.168.200.64:3000` | 연결됨 |
-| **DUKSAN BI (`bi`)** | 독립 데이터 분석·경영 리포트 (별도 구축 예정) | *(미등록)* | 준비 중 |
+| **DUKSAN BI (`bi`)** | 데이터 분석·경영 리포트 (`DuksanBI`) | `http://192.168.200.65:3000` | 연결됨 |
 | **Duksan WMS (`wms`)** | 창고·입출고·재고 관리 시스템 | `http://220.88.54.66:28080/` | 연결됨 |
 
 > 서비스 URL 변경 시 `public/config.js`의 `window.DUKSAN_CONFIG` 값만 수정하면 즉시 반영됩니다.
@@ -27,7 +27,7 @@
 flowchart LR
     User["사내 사용자 / VPN 사용자"] --> Global["Duksan Global Portal\n192.168.200.63 (GLOBAL VM · DB 없음)"]
     Global -. "브라우저 URL 이동" .-> Portal["DUKSAN Portal\n192.168.200.64:3000 (PORTAL VM)"]
-    Global -. "브라우저 URL 이동" .-> BI["DUKSAN BI\n(BI VM · 별도 구축 예정)"]
+    Global -. "브라우저 URL 이동" .-> BI["DUKSAN BI\n192.168.200.65:3000 (BI VM)"]
     Global -. "브라우저 URL 이동" .-> WMS["Duksan WMS\n220.88.54.66:28080"]
 ```
 
