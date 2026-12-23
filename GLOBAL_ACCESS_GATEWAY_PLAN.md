@@ -1,183 +1,118 @@
-# DuksanGlobal 글로벌 통합 접속 창구(Gateway) 구축 방안
+# DuksanGlobal 글로벌 통합 접속 창구(Gateway) 확정 아키텍처 설계서 (v2.1)
 
-현재 프로젝트(`Duksan-Global-Portal`)의 코드와 인프라 설계 문서를 분석한 결과, 현재 `DuksanGlobal`은 이름은 글로벌 포털이지만 실제로는 **사내망(LAN) 및 사내 VPN 내부에서만 동작하는 인트라넷 진입 페이지** 구조로 되어 있습니다.
-
-세계 여러 나라에서 안전하고 빠르게 덕산의 핵심 시스템(`DUKSAN Portal`, `DUKSAN BI`, `Duksan WMS`)에 접속하는 **진정한 글로벌 관문(Global Access Gateway)** 으로 전환하기 위한 기술 진단과 실행 방안을 제안합니다.
+> **문서 버전:** `v2.1` (Naver Cloud Platform & 한·영·중·태 4개 국어 확정판)  
+> **갱신일:** `2026-12-23`  
+> **클라우드 환경:** **Naver Cloud Platform (NCP · 한국 `KR` 리전 VPC)**  
+> **공식 도메인:** `duksan.kr`, `duksan.co.kr` (`global.duksan.kr` 외 서브도메인)  
+> **초기 지원 언어 (4개 국어):** 한국어(`ko`) · 영어(`en`) · 중국어 간체(`zh`) · 태국어(`th`)
 
 ---
 
-## 1. 현황 진단: 왜 현재 구조로는 해외 접속이 불가능·위험한가?
+## 1. 확정된 6대 설계 기준 요약
 
-현재 구현된 [scripts/serve.mjs](./scripts/serve.mjs), [public/app.js](./public/app.js), [ARCHITECTURE.md](./ARCHITECTURE.md) 기준으로 해외 인터넷 개방 시 **4가지 핵심 병목**이 존재합니다.
-
-| 구분 | 현재 구조 (`Duksan-Global-Portal`) | 해외 접속 시 발생하는 문제점 |
+| 구분 | 확정 결정 사항 | 아키텍처 적용 방식 |
 | :--- | :--- | :--- |
-| **1. 사설 IP 직접 이동** | 로그인 후 카드 클릭 시 브라우저가 `http://192.168.200.64:3000`(포탈), `http://192.168.200.65:3000`(BI)로 직접 이동 ([scripts/serve.mjs](./scripts/serve.mjs)) | `DuksanGlobal`(`192.168.200.63`)만 외부에 공개해도 하위 시스템이 **사설 IP**이므로 해외 브라우저에서 즉시 **`접속 시간 초과(Timed Out)`** 발생 |
-| **2. 평문 HTTP 노출** | `Duksan WMS`가 `http://220.88.54.66:28080/` 공인 IP 평문 포트로 연결 ([public/config.js](./public/config.js)) | 해외 공용 Wi-Fi·호텔·현지 ISP 구간에서 계정/물류 데이터 패킷 감청 위험 및 비표준 포트(`28080`) 차단 사례 빈번 |
-| **3. 1차 비밀번호만 사용 & 잠금 취약점** | ERP ID/PW 단일 인증(`EXEC dbo.DuksanBI_USER`) 및 **ID 기준** 5회 실패 잠금 ([scripts/serve.mjs](./scripts/serve.mjs)) | 전 세계 봇의 무차별 대입 공격 대상이 되며, 공격자가 `admin`이나 직원 사번으로 오입력 반복 시 **정상 직원이 로그인 못하는 계정 잠금(DoS)** 발생 |
-| **4. 우회 접속 & 이중 로그인 & 한국어 전용** | 글로벌 포털을 거치지 않고 하위 URL 직접 접근 가능 ([ARCHITECTURE.md](./ARCHITECTURE.md)), 이동 후 재로그인 필요, 100% 한국어 UI ([public/index.html](./public/index.html)) | 글로벌 포털의 권한 제어(`DuksanBI_GlobalServiceAccess`)가 네트워크 차원에서 강제되지 않으며, 해외 현지 인력·파트너 사용 불가 |
-
-> [!TIP]
-> **현재 코드의 큰 강점:** [public/index.html](./public/index.html)과 [scripts/serve.mjs](./scripts/serve.mjs)가 외부 폰트나 외부 CDN 의존성 없이 100% 자체 정적 자산으로 구축되어 있습니다. 이 구조는 중국·동남아 등 해외 방화벽 환경에서 외부 CDN 차단으로 화면이 깨지는 문제를 원천 방지하므로 글로벌 확장에 매우 유리합니다.
+| **1. 통합 계정 & SSO** | **해외 현지 직원 · 거래처/바이어(비ERP 계정)** 접속 및 SSO | `DuksanGlobal` 자체 통합 IdP 구축: **① 본사 ERP(`empSeq`) + ② 해외 현지 직원(`GLOBAL_STAFF`) + ③ 해외 바이어(`PARTNER`, 거래처 `custSeq` 매핑)** 3계층 로그인 및 `RS256` 서명 JWT 무로그인 SSO |
+| **2. 중국·태국·글로벌 망** | **중국 본토(GFW)** 및 **태국** 등 다국가 무장애 접속 | **NCP 한국(`KR`) 리전** 배치(중국 `30~55ms`, 태국 `70~95ms`, 중국 ICP 비안 불필요) + **Google·차단 외부 CDN 0개** + 표준 `TCP 443(HTTP/2)` 및 오프라인 TOTP / 이메일 OTP |
+| **3. 공식 도메인** | **`duksan.kr`, `duksan.co.kr`** 활용 | `global.duksan.kr`(통합 로그인) 및 `portal` · `bi` · `wms.duksan.kr` 체계 일원화 (NCP Global DNS & Certificate Manager 무료 SSL 연동) |
+| **4. 클라우드 ↔ 방화벽 분리** | **외부 로그인은 NCP 클라우드**, **업무 시스템은 사내 방화벽 내** 운영 | 사내 방화벽 외부 인바운드 포트 **0개** 유지, NCP VPC ↔ 사내 방화벽(`192.168.200.63` 사내 커넥터) 간 **NCP IPsec VPN 또는 아웃바운드 mTLS 전용 암호화 터널**만 연결 |
+| **5. 클라우드 벤더** | **Naver Cloud Platform (NCP)** | NCP VPC, ALB(Application Load Balancer), ACG(방화벽), Certificate Manager, Server(Node.js v24 + PM2 + 내장 SQLite/Cloud DB) 구성 |
+| **6. 다국어(i18n)** | **한국어(`KO`) · 영어(`EN`) · 중국어 간체(`ZH`) · 태국어(`TH`)** | 외부 웹폰트 없이 중국·태국 현지 OS에서도 깨지지 않는 시스템 네이티브 폰트 스택 + 브라우저 언어 자동 감지 + 상단 4개 국어 즉시 전환 및 `KST`/현지 시간 동시 표시 |
 
 ---
 
-## 2. 글로벌 네트워크 · 진입 아키텍처 3가지 방안 비교
+## 2. Naver Cloud Platform(외부 관문) ↔ 사내 방화벽 분리 아키텍처
 
-해외에서 사내 시스템(`192.168.200.64/65` 및 `WMS`)까지 연결하는 인프라는 아래 **3가지 방안** 중 덕산의 접속 대상과 운영 정책에 맞춰 선택할 수 있습니다.
-
-### 방안 A. Cloudflare 글로벌 엣지 터널 + 내부 Auth 게이트웨이 (가장 권장)
-
-사내 방화벽의 인바운드 포트(`80`, `443`, `3000`, `28080`)를 인터넷에 **단 하나도 열지 않고**, `GLOBAL VM (192.168.200.63)`에서 아웃바운드 암호화 터널(`cloudflared`)을 연결해 전 세계 300개 이상 글로벌 엣지 거점을 통해 접속시키는 현대적 Zero-Trust 방식입니다.
+중국·태국·미주·유럽 등 전 세계 사용자의 브라우저는 오직 **Naver Cloud(`KR` 리전)의 `DuksanGlobal`(`global.duksan.kr`)** 에만 접속하며, 사내 방화벽 안쪽의 `DUKSAN Portal`, `DUKSAN BI`, `Duksan WMS`, `ERP DB`는 외부 인터넷에 전혀 노출되지 않습니다.
 
 ```mermaid
 flowchart LR
-    subgraph World["해외 여러 나라 사용자"]
-        U1["해외 주재원 / 출장자"]
-        U2["해외 법인 / 파트너"]
+    subgraph Users["해외 다국가 접속자 (4개 국어 UI)"]
+        CN["중국 본토 지사 · 바이어 (ZH)\nTCP 443 직결 · GFW 차단요소 0개"]
+        TH["태국 법인 · 바이어 (TH)\n동남아 해저케이블 고속 연결"]
+        GL["글로벌 · 본사 출장자 (EN / KO)\n미국 · 유럽 · 일본 · 베트남 등"]
     end
 
-    subgraph Edge["Cloudflare Global Edge (300+ 거점)"]
-        WAF["HTTPS 종료 + DDoS/WAF\n접속 허용 국가(Geo-IP) 필터"]
+    subgraph NCP["Naver Cloud Platform (한국 KR 리전 VPC)"]
+        ALB["NCP ALB + Certificate Manager\nHTTPS(443) 종료 · ACG · WAF 방어"]
+        DG["DuksanGlobal v2 (global.duksan.kr)\nKO · EN · ZH · TH 4개 국어 로그인\nTOTP / 이메일 2차 인증(MFA)\nRS256 OIDC / JWT SSO 발급기"]
+        CDB[("NCP 통합 인증 DB\n해외직원 · 바이어(custSeq) 계정\n접속 감사 로그 (ERP 접속정보 없음)")]
+        ALB --> DG
+        DG --> CDB
     end
 
-    subgraph OnPrem["덕산 사내망 (인바운드 포트 개방 0개)"]
-        Tunnel["GLOBAL VM (192.168.200.63)\ncloudflared + 리버스 프록시\n+ DuksanGlobal (인증/권한 검증)"]
+    subgraph OnPrem["덕산 사내 방화벽 내부 (외부 인터넷 포트 개방 0개)"]
+        Conn["사내 ERP 커넥터 (192.168.200.63)\n터널 종단 · /internal/erp-verify"]
+        EDB[("사내 ERP DB (DUKSAN)\nEXEC dbo.DuksanBI_USER\nDuksanBI_GlobalServiceAccess")]
         P["DUKSAN Portal\n(192.168.200.64:3000)"]
         B["DUKSAN BI\n(192.168.200.65:3000)"]
-        W["Duksan WMS\n(내부망 전환, 28080 외부 폐쇄)"]
-        DB[("ERP / 권한 DB\n(최소권한 조회)")]
+        W["Duksan WMS\n(내부망 보호 · 28080 외부 폐쇄)"]
+
+        Conn --> EDB
+        Conn -->|"SSO 검증 트래픽"| P
+        Conn -->|"SSO 검증 트래픽"| B
+        Conn -->|"SSO 검증 트래픽"| W
     end
 
-    U1 -->|"https://global.duksan..."| WAF
-    U2 -->|"https://global.duksan..."| WAF
-    WAF ==>|"아웃바운드 암호화 터널"| Tunnel
-    Tunnel -->|"세션 + portal 권한 통과 시"| P
-    Tunnel -->|"세션 + bi 권한 통과 시"| B
-    Tunnel -->|"세션 + wms 권한 통과 시"| W
-    Tunnel --> DB
+    CN -->|"https://global.duksan.kr"| ALB
+    TH -->|"https://global.duksan.kr"| ALB
+    GL -->|"https://global.duksan.kr"| ALB
+    DG <==>|"NCP IPsec VPN 또는 아웃바운드 mTLS 터널"| Conn
 ```
-
-- **장점:**
-  - **방화벽 인바운드 무개방:** 덕산 공인 IP가 숨겨져 포트 스캔·디도스 공격 표적이 되지 않으며, 기존 `WMS (220.88.54.66:28080)` 외부 노출 포트도 닫을 수 있습니다.
-  - **해외 접속 속도 향상:** 미국·유럽·동남아·일본 등 현지 엣지 서버에서 TLS 핸드셰이크와 정적 리소스를 처리하여 장거리 지연(Latency)을 줄입니다.
-  - **국가별 차단 즉시 적용:** 접속이 필요한 국가(예: 한국, 베트남, 미국, 일본 등) 외의 해외 해킹 시도 트래픽을 사내망 도달 전에 엣지에서 차단합니다.
-- **유의사항:** **중국 본토(China)** 접속이 핵심인 경우 중국 만리방화벽(GFW) 특성상 일반 글로벌 엣지 구간이 느려질 수 있으므로, 중국 접속이 포함된다면 아래 **방안 B**를 백업 도메인으로 병행하는 것이 좋습니다.
 
 ---
 
-### 방안 B. 사내 DMZ 공인 HTTPS 단일 리버스 프록시 게이트웨이 (온프레미스 독립형)
-
-외부 클라우드 없이 덕산 공인 IP의 **`443(HTTPS)` 포트 딱 1개만** `GLOBAL VM (192.168.200.63)`으로 포트포워딩하고, `GLOBAL VM`의 Caddy 또는 Nginx가 **단일 관문(Reverse Proxy + Forward Auth)** 역할을 수행하는 구조입니다.
+## 3. 본사 ERP 계정 + 비ERP(해외 현지 직원 · 바이어) 통합 SSO 구조
 
 ```mermaid
 flowchart LR
-    World["해외 사용자 브라우저\n(중국 포함 전 국가 직접 연결)"] -->|"HTTPS 443 단일 포트"| FW["덕산 방화벽\n(443 -> 192.168.200.63)"]
+    Login["1. 4개 국어 통합 로그인\nglobal.duksan.kr\n(KO · EN · ZH · TH)"] --> Type{"2. 계정 유형 자동 판별"}
 
-    subgraph DMZ["GLOBAL VM (192.168.200.63)"]
-        RP["Nginx / Caddy 리버스 프록시\n(자동 SSL + GeoIP + Rate Limit)"]
-        DG["DuksanGlobal (serve.mjs)\n로그인 + MFA + /api/auth/verify"]
-        RP <-->|"매 요청 세션·권한 확인"| DG
-    end
+    Type -->|"본사 임직원 (ERP ID)"| ERP["사내 커넥터 암호화 호출\nEXEC dbo.DuksanBI_USER\n사번(empSeq) 실시간 검증"]
+    Type -->|"해외 현지 직원 · 바이어\n(이메일 / 글로벌 ID)"| EXT["NCP 클라우드 인증 DB 검증\nscrypt 암호화 해시 검증\n국가코드 · 거래처(custSeq) 매핑"]
 
-    FW --> RP
-    RP -->|"portal.duksan..."| P["DUKSAN Portal (.64:3000)"]
-    RP -->|"bi.duksan..."| B["DUKSAN BI (.65:3000)"]
-    RP -->|"wms.duksan..."| W["Duksan WMS (내부망)"]
+    ERP --> MFA["3. TOTP / 이메일 MFA & 국가 정책\n허용 국가(allowedCountries) 검증"]
+    EXT --> MFA
+
+    MFA --> SSO["4. RS256 비대칭키 서명 SSO 티켓\n30초 유효 일회용 JWT 발급\n(/.well-known/jwks.json 공개키 검증)"]
+
+    SSO --> Staff["임직원 · 해외 현지 직원\nPortal · BI · WMS 자동 로그인\n부서/법인별 허용 서비스 즉시 진입"]
+    SSO --> Partner["해외 거래처 · 바이어 (PARTNER)\n자사 거래처(custSeq) 데이터 격리\n발주 · 수출 출하 · COA 성적서 조회"]
 ```
 
-- **장점:** 외부 서비스 의존도 0%, 추가 인프라 비용 없음, **중국 본토를 포함한 모든 국가에서 한국 공인 IP로 직접 연결 가능**, `DuksanGlobal` 로그인 없이는 하위 서비스 접근을 네트워크 레벨에서 100% 차단합니다.
-- **단점:** 공인 IP `443` 포트가 인터넷에 열리므로 Geo-IP 모듈(MaxMind), 자동 차단(CrowdSec / Fail2Ban), SSL 인증서 갱신(Let's Encrypt)을 서버에서 직접 관리해야 합니다.
+---
+
+## 4. 구현 아키텍처 상세 (`DuksanGlobal v2.0` 코드베이스 구성)
+
+본 저장소에 즉시 구동·검증 가능한 `v2.0` 핵심 모듈을 다음과 같이 구성합니다.
+
+1. **클라우드 통합 게이트웨이 서버 ([scripts/serve.mjs](./scripts/serve.mjs)):**
+   - **하이브리드 인증 엔진:**
+     - `ERP` 계정: `ERP_CONNECTOR_URL` 설정 시 사내 커넥터 API로 위임 검증(클라우드에 ERP DB 접속 문자열 불필요), 로컬 개발 환경에서는 기존 `DATABASE_URL` 직접 검증도 하위 호환 지원.
+     - `GLOBAL_STAFF`(해외 현지 직원) & `PARTNER`(해외 바이어): Node.js v24 내장 SQLite(`data/global-auth.sqlite`) 기반 자체 계정 디렉터리(`scrypt` 암호화 해시, `partnerCustSeq` 거래처 매핑, `allowedCountries` 국가 제한) 지원.
+   - **RFC 6238 표준 TOTP 2차 인증(MFA):** 외부 패키지나 Google 서버 통신 없이 중국·태국 어디서나 오프라인 동작하는 6자리 OTP 검증 내장.
+   - **표준 `RS256` SSO 티켓 & Forward Auth 수문장:**
+     - `POST /api/sso/ticket`: 하위 시스템(`portal`, `bi`, `wms`) 이동용 30초 유효 일회용 `RS256` 서명 JWT 발급 (`lang`, `accountType`, `empSeq`, `partnerCustSeq` 포함).
+     - `GET /.well-known/jwks.json`: 하위 시스템이 SSO 토큰을 검증하는 공개키 엔드포인트.
+     - `GET /api/auth/verify?service=portal|bi|wms`: 리버스 프록시(`Nginx` / `Caddy`) 앞단에서 비인가 우회 접속을 차단하는 Forward Auth API.
+   - **실시간 서비스 헬스체크 & IP+계정 복합 브루트포스 방어:** 계정 잠금 DoS를 막는 `IP + userId` 복합 잠금 및 접속 감사 로그 기록.
+
+2. **사내 방화벽 내부용 ERP 인증 커넥터 ([scripts/onprem-erp-connector.mjs](./scripts/onprem-erp-connector.mjs)):**
+   - 사내 `192.168.200.63` VM에서 실행되어 사내 SQL Server(`DUKSAN`)와 로컬 통신하며, NCP 클라우드 게이트웨이의 공유 서명 시크릿(`ERP_CONNECTOR_SECRET`)이 확인된 요청에 대해서만 ERP 로그인 및 권한 조회 결과를 반환합니다.
+
+3. **4개 국어(`KO` · `EN` · `ZH` · `TH`) & 글로벌 시차 UI ([public/i18n.js](./public/i18n.js), [public/index.html](./public/index.html), [public/app.js](./public/app.js)):**
+   - 한국어, 영어, 중국어(간체), 태국어 전체 UI 즉시 전환 및 브라우저 언어 자동 감지.
+   - 중국·태국 현지 환경에서 외부 웹폰트 다운로드 지연 없이 선명하게 표시되는 다국어 시스템 폰트 스택.
+   - 헤더 내 **한국 본사 시각(`KST UTC+9`) ↔ 현지 시각** 실시간 듀얼 클록 표시.
+
+4. **Naver Cloud Platform 구축 매뉴얼 ([deploy/README_NAVER_CLOUD_DEPLOY.md](./deploy/README_NAVER_CLOUD_DEPLOY.md)):**
+   - NCP VPC, ACG, ALB(Certificate Manager SSL), IPsec VPN / mTLS 터널, `duksan.kr` DNS 레코드 및 PM2 무중단 운영 절차 수록.
 
 ---
 
-### 방안 C. ZTNA / 경량 오버레이 VPN (소수 임직원·주재원 전용)
-
-Tailscale, Cloudflare WARP, WireGuard 같은 경량 ZTNA 에이전트를 해외 출장자·주재원 노트북/모바일에 설치해 인가된 기기만 `192.168.200.63~65`에 접속하는 방식입니다.
-
-- **장점:** 웹 로그인 창조차 인터넷에 공개되지 않아 보안성이 가장 높고, 현재 코드 수정이 거의 없습니다.
-- **단점:** 해외 현지 거래처·바이어·파트너사나 에이전트 미설치 PC에서는 접속할 수 없어 **"개방형 글로벌 창구"** 목적에는 제약이 큽니다.
-
----
-
-### 아키텍처 한눈에 비교
-
-| 평가 항목 | 방안 A: Cloudflare Tunnel + Auth 프록시 | 방안 B: DMZ 공인 HTTPS Auth 프록시 | 방안 C: ZTNA 에이전트 전용 |
-| :--- | :---: | :---: | :---: |
-| **해외 현지 직원·파트너 접속** | 매우 쉬움 (브라우저만으로 접속) | 매우 쉬움 (브라우저만으로 접속) | 어려움 (기기별 앱 설치·승인 필요) |
-| **사내 방화벽 포트 개방** | **0개 (인바운드 완전 폐쇄)** | `TCP 443` 1개만 개방 | **0개** (또는 UDP 1개) |
-| **해외 접속 속도 / 안정성** | 매우 우수 (글로벌 Edge 가속) | 보통 (한국까지 국제 회선 직결) | 보통 |
-| **중국 본토 접속 호환성** | 보통~변동 (GFW 영향 가능) | **우수 (한국 공인 IP 직결)** | 낮음 (VPN 프로토콜 차단 가능) |
-| **DDoS / 해외 봇 방어** | 클라우드 엣지에서 선제 차단 | 사내 방화벽·서버에서 직접 방어 | 공격 표면 자체가 없음 |
-| **추천 시나리오** | **글로벌 표준 창구 (1순위 추천)** | **자체 운영 선호 / 중국 지사 접속 시** | **극소수 본사 출장자만 사용 시** |
-
----
-
-## 3. `DuksanGlobal` 핵심 고도화 과제 (코드 · 보안 · UX)
-
-방안 A 또는 방안 B를 채택해 `DuksanGlobal`을 진짜 글로벌 관문으로 만들기 위해 프로젝트에 추가해야 할 **5대 기능 설계**입니다.
-
-### ① 통합 관문 강제화 (`Forward Auth` 게이트키퍼)
-현재 [ARCHITECTURE.md](./ARCHITECTURE.md)에 적힌 *"사용자가 글로벌 포털을 거치지 않고도 서비스 URL에 직접 접근할 수 있음"* 문제를 해결합니다.
-- 도메인을 서브도메인(또는 경로) 체계로 통일합니다:
-  - `https://global.<덕산도메인>` ➔ `DuksanGlobal` (`192.168.200.63:3000`)
-  - `https://portal.<덕산도메인>` ➔ `DUKSAN Portal` (`192.168.200.64:3000`)
-  - `https://bi.<덕산도메인>` ➔ `DUKSAN BI` (`192.168.200.65:3000`)
-  - `https://wms.<덕산도메인>` ➔ `Duksan WMS` (기존 `220.88.54.66:28080` 외부 포트는 닫고 내부 프록시로만 연결)
-- [scripts/serve.mjs](./scripts/serve.mjs)에 `GET /api/auth/verify?service=portal|bi|wms` 내부 검증 API를 추가합니다.
-- 리버스 프록시(Caddy `forward_auth` / Nginx `auth_request`)가 하위 도메인 요청마다 이 API를 먼저 확인하여, **`DuksanGlobal` 세션이 없거나 해당 서비스 권한이 `0`이면 하위 서버에 패킷조차 보내지 않고 글로벌 로그인 창으로 리다이렉트**합니다.
-
-### ② 글로벌 보안 강화 (MFA + 국가별 권한 + 브루트포스 개편)
-
-> [!WARNING]
-> 전 세계 인터넷에서 ERP 아이디·비밀번호 1단계만으로 사내 업무망 진입을 허용하면 피싱이나 유출 비밀번호 공격에 매우 취약합니다. 해외 개방 전 반드시 **2차 인증(MFA)** 과 **국가 정책**을 함께 적용해야 합니다.
-
-1. **TOTP 2차 인증 (Google / Microsoft Authenticator):**
-   - 외부 SMS 비용이나 해외 문자 수신 지연 없이 전 세계 어디서나 오프라인으로도 동작하는 **TOTP 6자리 인증**을 [scripts/serve.mjs](./scripts/serve.mjs)에 내장합니다 (Node 기본 `node:crypto`만으로 외부 의존성 없이 구현 가능).
-2. **사용자별 허용 국가 제어 (`dbo.DuksanBI_GlobalServiceAccess` 컬럼 확장):**
-   - 기존 권한 테이블에 `allowedCountries` (예: `KR` = 국내 전용, `KR,VN,US` = 지정 국가만 허용, `*` = 전 세계 출장 허용) 및 `mfaEnabled` 컬럼을 추가하면, **해외 접속이 필요 없는 일반 사내 계정은 해외 IP에서 로그인이 시도될 때 원천 차단**할 수 있습니다.
-3. **IP + 계정 복합 잠금 & 감사 로그:**
-   - [scripts/serve.mjs](./scripts/serve.mjs)의 `userId` 단독 잠금을 **`클라이언트 공인 IP + userId` 복합 잠금 및 IP 단위 Rate Limit**으로 변경해 악의적인 계정 잠금(DoS)을 막습니다.
-   - `dbo.DuksanBI_GlobalAccessLog` 테이블에 로그인 성공/실패 시각(UTC), 사용자 ID, 접속 국가, 공인 IP, 진입 서비스를 기록합니다.
-4. **DB 최소 권한 분리:**
-   - [scripts/serve.mjs](./scripts/serve.mjs)의 런타임 `CREATE TABLE` DDL 코드를 운영 분리 스크립트로 이관하고, `GLOBAL VM`의 DB 계정은 인증 SP 실행·권한 `SELECT`·감사 로그 `INSERT`만 가능하도록 제한합니다. (아울러 구버전 기준으로 작성된 [deploy/README_WINDOWS_DEPLOY.md](./deploy/README_WINDOWS_DEPLOY.md)의 `DB-Less` 설명도 현행화합니다.)
-
-### ③ 하위 서비스 자동 로그인 (SSO 핸드오프)
-- `DuksanGlobal`에서 이미 ERP 인증 + MFA를 마쳤는데 `DUKSAN Portal`이나 `DUKSAN BI`에서 또 로그인하는 불편을 없앱니다.
-- 서비스 카드 클릭 시 `DuksanGlobal`이 **30초 유효 일회용 서명 티켓(HMAC/JWT Handoff Token)** 을 발급하여 전달하고, `DUKSAN Portal`과 `DUKSAN BI`가 이를 검증해 즉시 세션을 발급하도록 연동합니다 (`Duksan WMS`는 자체 인증 구조에 맞춰 단계적 연동).
-
-### ④ 다국어(i18n) · 해외 시차 · 실시간 상태 안내 (`public/`)
-- **다국어 전환 (`KO` / `EN` + 진출국 언어 확장):**
-  - 현재 한국어로 고정된 [public/index.html](./public/index.html), [public/app.js](./public/app.js), API 오류 문구를 언어 팩(`ko`, `en`, 필요시 `vi`, `zh`, `ja`) 구조로 분리하고, 브라우저 언어 자동 감지 및 상단 언어 선택 스위치를 제공합니다.
-- **KST(한국 본사 시각) ↔ 현지 시각 동시 표시 및 서비스 헬스체크:**
-  - 해외 사용자가 접속 장애를 겪을 때 한국 본사 정기 점검 시간인지 즉시 인지할 수 있도록 헤더/안내 영역에 **한국 시간(KST)과 현지 시간**을 함께 표기하고, 각 서비스 카드에 서버 응답 상태(`정상 운영 중` / `점검 중`)를 실시간 표시합니다.
-
-### ⑤ 해외 비ERP 계정 확장 (필요 시)
-- 본사 임직원·주재원은 기존 영림원 ERP 계정(`DuksanBI_USER`)을 그대로 사용합니다.
-- 만약 **영림원 ERP 사번이 없는 해외 현지 채용 직원이나 해외 파트너/바이어**도 접속해야 한다면, `DUKSAN Portal` 관리자 콘솔에서 발급하는 **글로벌 전용 외부 계정 테이블**을 병행 인증하도록 로그인 파이프라인을 확장할 수 있습니다.
-
----
-
-## 4. 단계별 추진 로드맵
+## 5. 단계별 오픈 로드맵
 
 ```mermaid
 flowchart LR
-    P1["1단계: 글로벌 망 개통 & 보호\n(1~2주)"] --> P2["2단계: 글로벌 보안 & 다국어 UX\n(2~3주)"] --> P3["3단계: SSO 통합 & 해외 계정 확장\n(3~4주)"]
+    S1["1단계: NCP 관문 & 사내 커넥터 개통\nglobal.duksan.kr · 한/영/중/태 포털 오픈"] --> S2["2단계: 해외 직원 · 바이어 시범 운영\n중국·태국 현지 접속 & MFA 검증"] --> S3["3단계: Portal · BI · WMS SSO 통합\n바이어 뷰 오픈 & WMS 28080 외부 폐쇄"]
 ```
-
-| 단계 | 핵심 목표 | 주요 작업 내역 |
-| :--- | :--- | :--- |
-| **Phase 1**<br>글로벌 네트워크 개통 & 기본 보안 | 해외에서 사설 IP 시스템(`Portal`, `BI`, `WMS`)에 HTTPS로 안전하게 접속 가능 | • 공식 도메인(`global`, `portal`, `bi`, `wms`) 연결 및 Cloudflare Tunnel(또는 DMZ Caddy/Nginx) 구축<br>• `WMS (28080)` 평문 외부 노출 제거 및 HTTPS 리버스 프록시 통합<br>• `serve.mjs` Forward Auth(`/api/auth/verify`), IP 복합 브루트포스 방어, 운영 DB 최소권한 적용<br>• [WORK_PROGRESS.md](./WORK_PROGRESS.md)의 운영 LIVE 전환 항목(`192.168.200.63~65`, `DUKSAN` DB) 동시 완료 |
-| **Phase 2**<br>해외 보안 고도화 & 다국어 UX | 해외 해킹 방어선 완비 및 외국인·해외 거점 사용성 확보 | • TOTP 2차 인증(MFA) 및 사용자별 허용 국가(`allowedCountries`) 제어 도입<br>• 접속 국가·IP 감사 로그(`DuksanBI_GlobalAccessLog`) 구축<br>• 한/영(및 주요 거점 언어) 다국어 UI, KST/현지 시간 표기, 하위 서비스 실시간 헬스체크 추가 |
-| **Phase 3**<br>완전 통합(SSO) & 대상 확장 | 재로그인 없는 단일 창구 완성 및 해외 파트너/법인 확장 | • `DuksanGlobal` ↔ `DUKSAN Portal` / `DUKSAN BI` 일회용 토큰 기반 SSO 자동 로그인 연동<br>• ERP 미보유 해외 현지 직원·파트너용 글로벌 계정 발급/인증 체계 연동 |
-
----
-
-## 5. 설계 확정을 위해 확인이 필요한 4가지 사항
-
-구체적인 구현(코드 수정 및 인프라 설정 스크립트 작성)에 바로 착수하기 위해 아래 기준을 알려주시면 최적안으로 확정하겠습니다.
-
-1. **접속 사용자 범위:** 본사 출장자·해외 주재원(**기존 영림원 ERP 계정 보유자**)만 접속하나요, 아니면 **해외 현지 직원·해외 거래처/바이어(ERP 계정 미보유자)** 도 접속해야 하나요?
-2. **주요 접속 국가:** 접속해야 하는 나라들이 어디인가요? (특히 **중국 본토**가 포함되는지에 따라 네트워크 구성이 달라집니다.)
-3. **공식 도메인 보유 여부:** 연결에 사용할 덕산 공식 도메인(예: `duksan.co.kr`, `duksan.kr` 등)이 준비되어 있나요?
-4. **인프라 운영 선호도:** 사내 방화벽 포트 개방 없이 가는 **방안 A (Cloudflare Tunnel 기반)** 와 사내 방화벽 `443` 포트만 열어 자체 운영하는 **방안 B (온프레미스 리버스 프록시 기반)** 중 어느 쪽이 사내 전산 환경에 더 적합한가요?
