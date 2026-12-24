@@ -4,19 +4,21 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=22.5.0"
+    "node": ">=22.13.0"
   },
   "scripts": {
     "dev": "node scripts/serve.mjs",
     "start": "node scripts/serve.mjs",
     "connector": "node scripts/onprem-erp-connector.mjs",
     "user:manage": "node scripts/manage-global-user.mjs",
-    "check": "node --check public/i18n.js && node --check public/app.js && node --check public/config.js && node --check scripts/serve.mjs && node --check scripts/onprem-erp-connector.mjs && node --check scripts/manage-global-user.mjs",
-    "prod:start": "pm2 start ecosystem.config.cjs",
-    "prod:restart": "pm2 restart ecosystem.config.cjs --update-env",
+    "check": "node --check public/i18n.js && node --check public/app.js && node --check public/config.js && node --check scripts/serve.mjs && node --check scripts/preflight.mjs && node --check scripts/link-sso.mjs && node --check scripts/lib/sso-code.mjs && node --check scripts/lib/global-store.mjs && node --check scripts/onprem-erp-connector.mjs && node --check scripts/manage-global-user.mjs && node --check ecosystem.config.cjs",
+    "preflight": "node scripts/preflight.mjs",
+    "sso:link": "node scripts/link-sso.mjs",
+    "prod:start": "pm2 startOrRestart ecosystem.config.cjs --update-env",
+    "prod:restart": "pm2 startOrRestart ecosystem.config.cjs --update-env",
     "prod:stop": "pm2 stop ecosystem.config.cjs",
     "prod:status": "pm2 status",
-    "prod:logs": "pm2 logs"
+    "prod:logs": "pm2 logs duksan-global-portal"
   },
   "dependencies": {
     "dotenv": "^18.0.10",

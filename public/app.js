@@ -15,6 +15,9 @@ let sessionState = null;
 let healthState = null;
 let pendingMfaToken = null;
 let pendingMfaSetupToken = null;
+// 해외 직원·바이어 계정(클라우드 관문 기능) 사용 여부. 서버 설정(CLOUD_GATEWAY_ENABLED)을 따릅니다.
+let globalAccountsEnabled = false;
+let launching = false;
 
 const cards = [...document.querySelectorAll('[data-service]')];
 const search = document.querySelector('#service-search');
@@ -49,6 +52,8 @@ const mfaModal = document.querySelector('#mfa-modal');
 const mfaSecretBox = document.querySelector('#mfa-secret-box');
 const mfaEnableForm = document.querySelector('#mfa-enable-form');
 const mfaEnableCode = document.querySelector('#mfa-enable-code');
+const mfaEnableSubmit = document.querySelector('#mfa-enable-submit');
+const mfaModalGuide = document.querySelector('#mfa-modal-guide');
 const mfaModalError = document.querySelector('#mfa-modal-error');
 const mfaDisableBtn = document.querySelector('#mfa-disable-btn');
 const mfaCloseBtn = document.querySelector('#mfa-close-btn');
@@ -60,7 +65,8 @@ const clockLocal = document.querySelector('#clock-local');
 
 function t(key, vars = {}) {
   const dict = window.DUKSAN_I18N?.[currentLang] || window.DUKSAN_I18N?.ko || {};
-  let str = dict[key] ?? window.DUKSAN_I18N?.ko?.[key] ?? key;
+  const intranet = globalAccountsEnabled ? {} : window.DUKSAN_I18N_INTRANET?.[currentLang] || {};
+  let str = intranet[key] ?? dict[key] ?? window.DUKSAN_I18N?.ko?.[key] ?? key;
   for (const [k, v] of Object.entries(vars)) {
     str = str.replaceAll(`{${k}}`, String(v));
   }
@@ -133,6 +139,13 @@ function applyLanguage(lang) {
   applyHealthBadges();
 }
 
+function applyFeatures(features) {
+  const next = Boolean(features?.globalAccounts);
+  if (next === globalAccountsEnabled) return;
+  globalAccountsEnabled = next;
+  applyLanguage(currentLang);
+}
+
 function getRoleLabel(user) {
   if (user.accountType === 'PARTNER') {
     return user.partnerName ? `${t('rolePartner')} · ${user.partnerName}` : t('rolePartner');
@@ -147,7 +160,8 @@ function filterServices() {
   const query = search.value.trim().toLocaleLowerCase();
   let count = 0;
   for (const card of cards) {
-    card.hidden = !card.dataset.keywords.toLocaleLowerCase().includes(query);
+    const retired = card.dataset.retired === 'true';
+    card.hidden = retired || !card.dataset.keywords.toLocaleLowerCase().includes(query);
     if (!card.hidden) count++;
   }
   document.querySelector('#result-count').textContent = query
@@ -207,6 +221,18 @@ function applyAuthorizedServices(services = {}) {
     const mapBadge = document.querySelector(`[data-map-status="${key}"]`);
     const svc = services[key] || { allowed: false, url: null };
 
+    // 운영하지 않는 서비스(예: BI_URL 미설정)는 카드·사이트맵·빠른선택에서 숨깁니다.
+    const retired = svc.available === false;
+    card.dataset.retired = String(retired);
+    const mapLink = document.querySelector(`[data-focus="${key}"]`);
+    if (mapLink) mapLink.hidden = retired;
+    const quickBtn = document.querySelector(`[data-search="${key}"]`);
+    if (quickBtn) quickBtn.hidden = retired;
+    if (retired) {
+      link.removeAttribute('href');
+      continue;
+    }
+
     if (!svc.allowed) {
       card.classList.add('is-locked');
       link.removeAttribute('href');
@@ -235,7 +261,7 @@ function applyAuthorizedServices(services = {}) {
       link.removeAttribute('aria-disabled');
       link.rel = 'noreferrer';
       link.textContent = t(launchKey);
-      dest.textContent = `SSO → ${url.host}`;
+      dest.textContent = svc.sso ? `${t('ssoDest')} → ${url.host}` : url.host;
       if (badge) {
         badge.textContent = t('badgeAllowed');
         badge.className = 'access-badge allowed';
@@ -259,6 +285,10 @@ function applyAuthorizedServices(services = {}) {
         mapBadge.className = 'map-status pending';
       }
     }
+  }
+  const operating = cards.filter((card) => card.dataset.retired !== 'true').length;
+  for (const box of document.querySelectorAll('.cards, .map-branches')) {
+    box.classList.toggle('two-up', operating === 2);
   }
   return allowedCount;
 }
@@ -325,6 +355,7 @@ async function fetchSession() {
   try {
     const res = await fetch('/api/auth/me', { credentials: 'same-origin', cache: 'no-store' });
     const data = await res.json();
+    applyFeatures(data.features);
     if (res.ok && data.authenticated) {
       renderAuthenticatedView(data);
       fetchHealth();
@@ -338,16 +369,13 @@ async function fetchSession() {
   }
 }
 
-// --- SSO 일회용 티켓 발급 후 하위 서비스 진입 ---
+// --- 서비스 이동: 서버가 정해 준 주소로 이동합니다 (덕산 포탈은 일회용 코드로 자동 로그인) ---
 cards.forEach((card) => {
   const link = card.querySelector('.launch');
   link.addEventListener('click', async (event) => {
-    if (link.getAttribute('aria-disabled') === 'true' || !link.href) {
-      event.preventDefault();
-      return;
-    }
     event.preventDefault();
-    const service = card.dataset.service;
+    if (launching || link.getAttribute('aria-disabled') === 'true' || !link.href) return;
+    launching = true;
     const originalText = link.textContent;
     link.textContent = t('launchingSso');
 
@@ -356,7 +384,7 @@ cards.forEach((card) => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
-        body: JSON.stringify({ service, lang: currentLang }),
+        body: JSON.stringify({ service: card.dataset.service, lang: currentLang }),
       });
       const data = await res.json();
       if (res.ok && data.ok && data.launchUrl) {
@@ -368,6 +396,10 @@ cards.forEach((card) => {
       window.location.assign(link.href);
     } finally {
       link.textContent = originalText;
+      // 연속 클릭으로 코드가 두 번 발급되면 앞의 코드가 무효가 되므로 잠시 막습니다.
+      setTimeout(() => {
+        launching = false;
+      }, 1500);
     }
   });
 });
@@ -453,11 +485,22 @@ mfaBackBtn.addEventListener('click', () => {
   showLoginScreen(sessionState?.dbName, sessionState?.isDevDb);
 });
 
-// --- TOTP 설정 모달 ---
+// --- TOTP 설정 모달 (켜져 있으면 해제, 꺼져 있으면 등록) ---
 mfaSetupBtn.addEventListener('click', async () => {
+  const enabled = Boolean(sessionState?.mfaEnabled);
   mfaModalError.hidden = true;
   mfaEnableCode.value = '';
-  mfaDisableBtn.hidden = !sessionState?.mfaEnabled;
+  pendingMfaSetupToken = null;
+  mfaDisableBtn.hidden = !enabled;
+  mfaEnableSubmit.hidden = enabled;
+  mfaSecretBox.hidden = enabled;
+  mfaModalGuide.textContent = t(enabled ? 'mfaModalDisableGuide' : 'mfaModalGuide');
+
+  if (enabled) {
+    mfaModal.hidden = false;
+    mfaEnableCode.focus();
+    return;
+  }
 
   try {
     const res = await fetch('/api/auth/mfa/setup', {
@@ -470,6 +513,8 @@ mfaSetupBtn.addEventListener('click', async () => {
       mfaSecretBox.textContent = `Secret Key: ${data.secret}`;
       mfaModal.hidden = false;
       mfaEnableCode.focus();
+    } else {
+      await fetchSession();
     }
   } catch {
     // 무시
@@ -478,6 +523,10 @@ mfaSetupBtn.addEventListener('click', async () => {
 
 mfaEnableForm.addEventListener('submit', async (event) => {
   event.preventDefault();
+  if (sessionState?.mfaEnabled) {
+    mfaDisableBtn.click();
+    return;
+  }
   mfaModalError.hidden = true;
   try {
     const res = await fetch('/api/auth/mfa/enable', {
@@ -504,19 +553,26 @@ mfaEnableForm.addEventListener('submit', async (event) => {
 });
 
 mfaDisableBtn.addEventListener('click', async () => {
+  mfaModalError.hidden = true;
   try {
     const res = await fetch('/api/auth/mfa/enable', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
-      body: JSON.stringify({ disable: true }),
+      body: JSON.stringify({ disable: true, otpCode: mfaEnableCode.value.trim() }),
     });
-    if (res.ok) {
-      mfaModal.hidden = true;
-      await fetchSession();
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      mfaModalError.textContent = mapApiError(data.errorCode, data.error);
+      mfaModalError.hidden = false;
+      mfaEnableCode.select();
+      return;
     }
+    mfaModal.hidden = true;
+    await fetchSession();
   } catch {
-    // 무시
+    mfaModalError.textContent = t('errServer');
+    mfaModalError.hidden = false;
   }
 });
 

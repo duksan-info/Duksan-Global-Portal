@@ -66,3 +66,5 @@
 .modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
 @media(max-width:850px){.global-topbar-inner{padding:7px 25px}}
 @media(max-width:640px){.global-topbar-inner{padding:6px 14px;font-size:11px}.clock-sep,#clock-local{display:none}}
+/* 운영 중인 서비스가 2개일 때(BI 보관 상태) 빈 칸 없이 배치 */
+@media(min-width:641px){.cards.two-up,.map-branches.two-up{grid-template-columns:repeat(2,1fr)}.map-branches.two-up:before{left:25%;right:25%}}
