@@ -67,7 +67,7 @@ async function queryPermissions(pool, userId) {
     .input('userId', sql.NVarChar(100), cleanId)
     .query(`
       SELECT TOP 1 [userId], [canAccessPortal], [canAccessBi], [canAccessWms], [remark], [updatedAt]
-      FROM dbo.DuksanPortal_GlobalServiceAccess
+      FROM dbo.DuksanBI_GlobalServiceAccess
       WHERE [userId] = @userId
     `);
 
@@ -171,7 +171,7 @@ createServer(async (req, res) => {
         .input('UserName', sql.NVarChar(100), '')
         .input('IsReturn', sql.Int, 1)
         .query(`
-          EXEC [dbo].[DuksanPortal_USER]
+          EXEC [dbo].[DuksanBI_USER]
             @InputUserid = @InputUserid,
             @InputPWD = @InputPWD,
             @UserName = @UserName,

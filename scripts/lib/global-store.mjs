@@ -1,20 +1,7 @@
-import { createRequire } from 'node:module';
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-
-const require = createRequire(import.meta.url);
-
-function loadDatabaseSync() {
-  try {
-    return require('node:sqlite').DatabaseSync;
-  } catch {
-    // 다른 저장소로 조용히 넘어가면 등록된 OTP 와 접속 기록이 무시되므로 기동을 중단합니다.
-    throw new Error(
-      `Node.js ${process.version} 에서는 실행할 수 없습니다. Node.js 22.13 이상(권장: 24 LTS)을 설치해 주세요.`
-    );
-  }
-}
+import { DatabaseSync } from 'node:sqlite';
 
 let dbInstance = null;
 
@@ -36,7 +23,6 @@ export function verifyPassword(plainPassword, storedHash) {
 export function getGlobalStore(dbFilePath) {
   if (dbInstance) return dbInstance;
 
-  const DatabaseSync = loadDatabaseSync();
   fs.mkdirSync(path.dirname(dbFilePath), { recursive: true });
   const db = new DatabaseSync(dbFilePath);
   db.exec(`

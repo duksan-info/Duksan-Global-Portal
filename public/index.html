@@ -71,15 +71,15 @@
       <!-- 2-A. 1단계 아이디/비밀번호 로그인 -->
       <div id="login-step-card" class="login-card">
         <div class="login-head">
-          <span class="eyebrow" data-i18n="loginEyebrow">ERP ACCOUNT SIGN-IN</span>
+          <span class="eyebrow" data-i18n="loginEyebrow">GLOBAL UNIFIED SSO GATEWAY</span>
           <h1 id="login-title" data-i18n="loginTitle">덕산 글로벌 포털 로그인</h1>
-          <p data-i18n="loginDesc">영림원 ERP 아이디와 비밀번호로 로그인하세요. 한 번 로그인하면 덕산 포탈까지 자동으로 연결됩니다.</p>
+          <p data-i18n="loginDesc">본사 ERP 계정 또는 발급받은 해외 직원 · 거래처(바이어) 계정으로 로그인하세요. 1회 로그인(SSO)으로 허용된 시스템에 연결됩니다.</p>
         </div>
         <div id="login-db-banner" class="login-db-banner" hidden></div>
         <form id="login-form" class="login-form" autocomplete="on">
           <div class="field">
-            <label for="login-user-id" data-i18n="userIdLabel">ERP 사용자 ID</label>
-            <input id="login-user-id" name="userId" type="text" data-i18n-placeholder="userIdPlaceholder" placeholder="ERP 아이디 입력" autocomplete="username" required>
+            <label for="login-user-id" data-i18n="userIdLabel">사용자 ID (ERP 사번 또는 글로벌 이메일)</label>
+            <input id="login-user-id" name="userId" type="text" data-i18n-placeholder="userIdPlaceholder" placeholder="예: admin 또는 partner@company.com" autocomplete="username" required>
           </div>
           <div class="field">
             <label for="login-password" data-i18n="passwordLabel">비밀번호</label>
@@ -89,7 +89,7 @@
           <button id="login-submit" type="submit" class="login-submit" data-i18n="loginBtn">통합 로그인</button>
         </form>
         <p class="login-footnote" data-i18n="loginFootnote">
-          서비스별 접근 권한은 덕산 포탈의 글로벌 포털 접근 권한 관리에서 부여합니다.
+          해외 현지 직원 및 거래처(바이어) 계정은 본사 담당 부서를 통해 발급·권한이 부여됩니다.
         </p>
       </div>
 
@@ -142,21 +142,21 @@
           <span id="result-count" aria-live="polite"></span>
         </div>
         <div class="cards">
-          <article class="service-card portal" data-service="portal" data-launch-key="portalLaunch" data-keywords="portal 덕산 포탈 포털 업무 시스템 erp bi 데이터 분석 경영 리포트 대시보드 buyer partner 门户 พอร์ทัล">
+          <article class="service-card portal" data-service="portal" data-launch-key="portalLaunch" data-keywords="portal 덕산 포탈 포털 업무 시스템 erp buyer partner 门户 พอร์ทัล">
             <div class="card-top">
               <span class="icon"><svg viewBox="0 0 32 32" aria-hidden="true"><rect x="5" y="5" width="9" height="9" rx="2"/><rect x="18" y="5" width="9" height="9" rx="2"/><rect x="5" y="18" width="9" height="9" rx="2"/><rect x="18" y="18" width="9" height="9" rx="2"/></svg></span>
               <div class="card-badges">
-                <span class="category">WORKSPACE</span>
+                <span class="category">WORKSPACE · PARTNER</span>
                 <span class="access-badge" data-access-badge>확인 중</span>
                 <span class="health-pill" data-health-badge="portal"></span>
               </div>
             </div>
             <h3 data-i18n="portalName">덕산 포탈</h3>
             <p class="english">DUKSAN Portal</p>
-            <p class="description" data-i18n-html="portalDesc">매일의 업무를 하나로.<br>덕산의 통합 업무 시스템입니다.</p>
-            <div class="tags"><span data-i18n="portalTag1">통합 업무</span><span data-i18n="portalTag2">권한 관리</span></div>
+            <p class="description" data-i18n-html="portalDesc">매일의 업무와 글로벌 협업을 하나로.<br>임직원 업무 및 거래처 전용 서비스를 제공합니다.</p>
+            <div class="tags"><span data-i18n="portalTag1">통합 업무</span><span data-i18n="portalTag2">바이어·권한 관리</span></div>
             <div class="destination">...</div>
-            <a class="launch" aria-disabled="true" data-i18n="portalLaunch">덕산 포탈 접속</a>
+            <a class="launch" aria-disabled="true" data-i18n="portalLaunch">덕산 포탈 SSO 접속</a>
           </article>
 
           <article class="service-card bi" data-service="bi" data-launch-key="biLaunch" data-keywords="bi duksan 데이터 분석 경영 리포트 대시보드 analytics 数据 报表 วิเคราะห์ข้อมูล">
@@ -173,7 +173,7 @@
             <p class="description" data-i18n-html="biDesc">데이터에서 찾는 글로벌 인사이트.<br>실시간 경영 현황과 분석 리포트를 확인하세요.</p>
             <div class="tags"><span data-i18n="biTag1">데이터 분석</span><span data-i18n="biTag2">대시보드</span></div>
             <div class="destination">...</div>
-            <a class="launch" aria-disabled="true" data-i18n="biLaunch">DUKSAN BI 접속</a>
+            <a class="launch" aria-disabled="true" data-i18n="biLaunch">DUKSAN BI SSO 접속</a>
           </article>
 
           <article class="service-card wms" data-service="wms" data-launch-key="wmsLaunch" data-keywords="wms duksan 창고 물류 재고 입고 출고 수출 warehouse 仓储 物流 คลังสินค้า">
@@ -190,33 +190,33 @@
             <p class="description" data-i18n-html="wmsDesc">입고부터 해외 수출 출하까지 한눈에.<br>창고 재고와 글로벌 물류 흐름을 관리하세요.</p>
             <div class="tags"><span data-i18n="wmsTag1">입출고·수출</span><span data-i18n="wmsTag2">재고 관리</span></div>
             <div class="destination">...</div>
-            <a class="launch" aria-disabled="true" data-i18n="wmsLaunch">Duksan WMS 접속</a>
+            <a class="launch" aria-disabled="true" data-i18n="wmsLaunch">Duksan WMS SSO 접속</a>
           </article>
         </div>
         <div id="empty" hidden>
           <span data-i18n="emptyResult">검색 결과가 없습니다.</span>
           <button id="reset" type="button" data-i18n="resetSearch">전체 보기</button>
         </div>
-        <p class="service-note" data-i18n="serviceNote">덕산 포탈은 다시 로그인하지 않고 바로 열립니다. 그 외 서비스는 해당 시스템에서 로그인해 주세요.</p>
+        <p class="service-note" data-i18n="serviceNote">허용된 서비스 클릭 시 일회용 RS256 SSO 보안 티켓이 자동 발급되어 안전하게 이동합니다.</p>
       </section>
 
       <section id="sitemap" class="sitemap" aria-labelledby="map-title">
         <div class="section-heading">
           <div>
-            <span class="eyebrow" data-i18n="mapEyebrow">ONE GATEWAY, ALL SERVICES</span>
-            <h2 id="map-title" data-i18n="mapTitle">한눈에 보는 덕산 서비스</h2>
+            <span class="eyebrow" data-i18n="mapEyebrow">CLOUD GATEWAY TO ON-PREMISE SYSTEMS</span>
+            <h2 id="map-title" data-i18n="mapTitle">한눈에 보는 덕산 글로벌 관문</h2>
           </div>
           <span data-i18n="mapSub">시스템 연결 구조</span>
         </div>
         <div class="map-root">
           <span class="mini-mark">D</span>
           <div>
-            <strong data-i18n="mapRootTitle">덕산 글로벌 포털</strong>
-            <span data-i18n="mapRootSub">ERP 계정 기반 통합 진입점</span>
+            <strong data-i18n="mapRootTitle">덕산 글로벌 포털 (NCP Cloud)</strong>
+            <span data-i18n="mapRootSub">통합 인증 · MFA · RS256 SSO 관문</span>
           </div>
         </div>
         <div class="map-branches">
-          <a href="#services" data-focus="portal"><span class="map-label">WORKSPACE</span><strong data-i18n="portalName">덕산 포탈</strong><span data-i18n="mapPortalSub">통합 업무 서비스</span><em class="map-status" data-map-status="portal">...</em></a>
+          <a href="#services" data-focus="portal"><span class="map-label">WORKSPACE</span><strong data-i18n="portalName">덕산 포탈</strong><span data-i18n="mapPortalSub">통합 업무 · 바이어 서비스</span><em class="map-status" data-map-status="portal">...</em></a>
           <a href="#services" data-focus="bi"><span class="map-label">INSIGHT</span><strong data-i18n="biName">DUKSAN BI</strong><span data-i18n="mapBiSub">경영 · 데이터 분석 서비스</span><em class="map-status" data-map-status="bi">...</em></a>
           <a href="#services" data-focus="wms"><span class="map-label">LOGISTICS</span><strong data-i18n="wmsName">Duksan WMS</strong><span data-i18n="mapWmsSub">창고 · 수출입 물류 서비스</span><em class="map-status" data-map-status="wms">...</em></a>
         </div>
@@ -224,13 +224,13 @@
 
       <section id="guide" class="guide">
         <div>
-          <span class="eyebrow" data-i18n="guideEyebrow">GETTING STARTED</span>
-          <h2 data-i18n="guideTitle">이용 안내</h2>
-          <p data-i18n="guideDesc">사내 네트워크 또는 회사 VPN에 연결된 상태에서 이용할 수 있습니다.</p>
+          <span class="eyebrow" data-i18n="guideEyebrow">GLOBAL ACCESS GUIDE</span>
+          <h2 data-i18n="guideTitle">글로벌 접속 안내</h2>
+          <p data-i18n="guideDesc">한국 본사, 중국, 태국 및 전 세계 거점에서 동일한 보안 창구로 접속합니다.</p>
         </div>
         <div class="guide-items">
-          <details><summary data-i18n="faq1Q">어떤 아이디로 로그인하나요?</summary><p data-i18n="faq1A"></p></details>
-          <details><summary data-i18n="faq2Q">회사 밖이나 해외에서도 접속할 수 있나요?</summary><p data-i18n="faq2A"></p></details>
+          <details><summary data-i18n="faq1Q">ERP 계정이 없는 해외 직원이나 바이어도 로그인할 수 있나요?</summary><p data-i18n="faq1A"></p></details>
+          <details><summary data-i18n="faq2Q">중국이나 태국 현지에서도 별도 VPN 없이 접속되나요?</summary><p data-i18n="faq2A"></p></details>
           <details><summary data-i18n="faq3Q">2차 인증(OTP)은 어떻게 설정하나요?</summary><p data-i18n="faq3A"></p></details>
         </div>
       </section>
@@ -240,12 +240,12 @@
     <div id="mfa-modal" class="modal-backdrop" hidden>
       <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="mfa-modal-title">
         <h3 id="mfa-modal-title" data-i18n="mfaModalTitle">2차 인증 (TOTP) 보안 설정</h3>
-        <p id="mfa-modal-guide" class="modal-desc" data-i18n="mfaModalGuide"></p>
+        <p class="modal-desc" data-i18n="mfaModalGuide"></p>
         <div id="mfa-secret-box" class="secret-box"></div>
         <form id="mfa-enable-form" class="login-form">
           <input id="mfa-enable-code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" data-i18n-placeholder="mfaModalCodePlaceholder" placeholder="6자리 코드 입력">
           <div id="mfa-modal-error" class="login-error" hidden></div>
-          <button id="mfa-enable-submit" type="submit" class="login-submit" data-i18n="mfaModalEnableBtn">OTP 활성화</button>
+          <button type="submit" class="login-submit" data-i18n="mfaModalEnableBtn">OTP 활성화</button>
         </form>
         <div class="modal-actions">
           <button id="mfa-disable-btn" type="button" class="btn-logout" hidden data-i18n="mfaModalDisableBtn">현재 활성화된 OTP 해제</button>
