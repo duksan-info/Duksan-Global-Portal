@@ -43,7 +43,38 @@ function parseFlags(args) {
 
 if (command === 'list') {
   const rows = store.listGlobalUsers();
+  console.log('=== [1] 글로벌 직원 · 해외 바이어 계정 (global_users) ===');
   console.table(rows);
+  const erpRows = store.listErpSecurityProfiles();
+  if (erpRows.length > 0) {
+    console.log('=== [2] 본사 ERP 보안 프로필 · Google 이메일 연동 (erp_security_profiles) ===');
+    console.table(erpRows);
+  }
+  process.exit(0);
+}
+
+if (command === 'link-erp-google') {
+  const f = parseFlags(rest);
+  if (!f.id) {
+    console.error('오류: --id <ERP계정ID> 및 --email <Google이메일> 값이 필요합니다. (해제 시 --unlink)');
+    process.exit(1);
+  }
+  if (!f.email && !f.unlink) {
+    console.error('오류: 연동할 --email <Google이메일> 값을 입력하거나 --unlink 옵션을 지정하세요.');
+    process.exit(1);
+  }
+  store.linkErpGoogleEmail({
+    userId: f.id,
+    googleEmail: f.unlink ? null : f.email,
+    userName: f.name || null,
+    empSeq: f['emp-seq'] !== undefined ? Number(f['emp-seq']) : undefined,
+    allowedCountries: f.countries || undefined,
+  });
+  console.log(
+    f.unlink
+      ? `[완료] ERP 계정(${f.id})의 Google 이메일 연동이 해제되었습니다.`
+      : `[완료] ERP 계정(${f.id}) ⟷ Google 이메일(${String(f.email).toLowerCase()}) 연동 완료`
+  );
   process.exit(0);
 }
 
@@ -56,6 +87,8 @@ if (command === 'upsert') {
   store.upsertGlobalUser({
     userId: f.id,
     password: f.password,
+    googleEmail: f['google-email'] !== undefined ? f['google-email'] : undefined,
+    googleOnly: f['google-only'] === '1',
     userName: f.name || f.id,
     accountType: f.type === 'PARTNER' ? 'PARTNER' : 'GLOBAL_STAFF',
     countryCode: f.country || 'GLOBAL',
@@ -73,4 +106,5 @@ if (command === 'upsert') {
 
 console.log(`사용법:
   node scripts/manage-global-user.mjs list
-  node scripts/manage-global-user.mjs upsert --id <ID> --name <이름> --type <GLOBAL_STAFF|PARTNER> --country <CN|TH|US...> [--cust-seq <ERP거래처코드>] [--partner-name <거래처명>] [--countries CN,TH,KR] [--portal 1] [--bi 0] [--wms 0] --password <비밀번호>`);
+  node scripts/manage-global-user.mjs upsert --id <ID또는Google이메일> --name <이름> --type <GLOBAL_STAFF|PARTNER> --country <CN|TH|US...> [--google-email <Google이메일>] [--google-only] [--password <비밀번호>] [--cust-seq <ERP거래처코드>] [--partner-name <거래처명>] [--countries CN,TH,KR] [--portal 1] [--bi 0] [--wms 0]
+  node scripts/manage-global-user.mjs link-erp-google --id <ERP사번/ID> --email <Google이메일> [--name <표시이름>] [--emp-seq <사번코드>] [--unlink]`);

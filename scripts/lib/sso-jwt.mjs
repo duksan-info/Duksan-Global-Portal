@@ -76,7 +76,16 @@ export function getSsoKeyPair(dataDir) {
   return cachedKeys;
 }
 
-export function issueSsoTicket({ dataDir, issuer, audience, user, permissions, lang = 'ko', ttlSeconds = 45 }) {
+export function issueSsoTicket({
+  dataDir,
+  issuer,
+  audience,
+  user,
+  permissions,
+  dbName = null,
+  lang = 'ko',
+  ttlSeconds = 60,
+}) {
   const { kid, privateKey } = getSsoKeyPair(dataDir);
   const nowSec = Math.floor(Date.now() / 1000);
   const header = { alg: 'RS256', typ: 'JWT', kid };
@@ -88,11 +97,13 @@ export function issueSsoTicket({ dataDir, issuer, audience, user, permissions, l
     iat: nowSec,
     exp: nowSec + ttlSeconds,
     name: user.userName,
+    email: user.email || user.userId,
     accountType: user.accountType || 'ERP',
     empSeq: user.empSeq || 0,
     partnerCustSeq: user.partnerCustSeq || null,
     partnerName: user.partnerName || null,
     countryCode: user.countryCode || null,
+    dbName: dbName || null,
     lang,
     services: {
       portal: Boolean(permissions.portal),

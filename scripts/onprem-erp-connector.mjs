@@ -61,32 +61,98 @@ async function getPool() {
 
 async function queryPermissions(pool, userId) {
   const cleanId = String(userId || '').trim();
-  const isSuperAdmin = cleanId.toLowerCase() === 'admin';
+  let erpUserName = null;
+  let erpEmpSeq = 0;
+  try {
+    const uRes = await pool
+      .request()
+      .input('userId', sql.NVarChar(100), cleanId)
+      .query(`
+        IF OBJECT_ID(N'dbo._TCAUser', N'U') IS NOT NULL
+        BEGIN
+          SELECT TOP 1 [UserId], [UserName], [EmpSeq]
+          FROM dbo._TCAUser
+          WHERE [UserId] = @userId;
+        END
+      `);
+    const uRow = uRes.recordset?.[0];
+    if (uRow) {
+      erpUserName = uRow.UserName ? String(uRow.UserName).trim() : null;
+      erpEmpSeq = Number(uRow.EmpSeq || 0);
+    }
+  } catch {
+    // 무시
+  }
+
+  let isErpAdminGroup = false;
+  try {
+    const grpRes = await pool
+      .request()
+      .input('userId', sql.NVarChar(100), cleanId)
+      .query(`
+        IF OBJECT_ID(N'dbo.DuksanPortal_UserGroupAssignment', N'U') IS NOT NULL
+           AND OBJECT_ID(N'dbo.DuksanPortal_PermissionGroup', N'U') IS NOT NULL
+        BEGIN
+          SELECT TOP 1 pg.code AS groupCode
+          FROM dbo.DuksanPortal_UserGroupAssignment uga
+          INNER JOIN dbo.DuksanPortal_PermissionGroup pg ON pg.id = uga.groupId
+          WHERE uga.userId = @userId AND pg.code IN (N'GRP_IT', N'GRP_SYSTEM');
+        END
+        ELSE IF OBJECT_ID(N'dbo.DuksanBI_UserGroupAssignment', N'U') IS NOT NULL
+           AND OBJECT_ID(N'dbo.DuksanBI_PermissionGroup', N'U') IS NOT NULL
+        BEGIN
+          SELECT TOP 1 pg.code AS groupCode
+          FROM dbo.DuksanBI_UserGroupAssignment uga
+          INNER JOIN dbo.DuksanBI_PermissionGroup pg ON pg.id = uga.groupId
+          WHERE uga.userId = @userId AND pg.code IN (N'GRP_IT', N'GRP_SYSTEM');
+        END
+      `);
+    isErpAdminGroup = Boolean(grpRes.recordset?.length > 0);
+  } catch {
+    // 무시
+  }
+
   const res = await pool
     .request()
     .input('userId', sql.NVarChar(100), cleanId)
     .query(`
-      SELECT TOP 1 [userId], [canAccessPortal], [canAccessBi], [canAccessWms], [remark], [updatedAt]
-      FROM dbo.DuksanBI_GlobalServiceAccess
-      WHERE [userId] = @userId
+      IF OBJECT_ID(N'dbo.DuksanPortal_GlobalServiceAccess', N'U') IS NOT NULL
+      BEGIN
+        SELECT TOP 1 [userId], [canAccessPortal], [canAccessBi], [canAccessWms], [remark], [updatedAt]
+        FROM dbo.DuksanPortal_GlobalServiceAccess
+        WHERE [userId] = @userId;
+      END
+      IF @@ROWCOUNT = 0 AND OBJECT_ID(N'dbo.DuksanBI_GlobalServiceAccess', N'U') IS NOT NULL
+      BEGIN
+        SELECT TOP 1 [userId], [canAccessPortal], [canAccessBi], [canAccessWms], [remark], [updatedAt]
+        FROM dbo.DuksanBI_GlobalServiceAccess
+        WHERE [userId] = @userId;
+      END
     `);
 
-  if (res.recordset.length > 0) {
-    const row = res.recordset[0];
+  const rows = (res.recordsets || []).find((rs) => rs && rs.length > 0) || res.recordset || [];
+  if (rows.length > 0) {
+    const row = rows[0];
     return {
       portal: Boolean(row.canAccessPortal),
       bi: Boolean(row.canAccessBi),
       wms: Boolean(row.canAccessWms),
       configured: true,
+      isErpAdminGroup,
+      erpUserName,
+      erpEmpSeq,
       remark: row.remark || null,
       updatedAt: row.updatedAt ? new Date(row.updatedAt).toISOString() : null,
     };
   }
   return {
     portal: true,
-    bi: isSuperAdmin,
-    wms: isSuperAdmin,
+    bi: isErpAdminGroup,
+    wms: isErpAdminGroup,
     configured: false,
+    isErpAdminGroup,
+    erpUserName,
+    erpEmpSeq,
     remark: null,
     updatedAt: null,
   };

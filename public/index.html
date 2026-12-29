@@ -47,6 +47,7 @@
       <span id="db-env-badge" class="db-badge" hidden>개발 DB</span>
       <span id="role-badge" class="role-badge"></span>
       <span id="user-pill" class="user-pill"></span>
+      <button id="admin-console-btn" type="button" class="btn-admin" hidden data-i18n="adminBtn">계정 관리</button>
       <button id="mfa-setup-btn" type="button" class="btn-ghost" data-i18n="mfaBtnOff">OTP 설정</button>
       <button id="refresh-perm-btn" type="button" class="btn-ghost" data-i18n="refreshPerm">권한 갱신</button>
       <button id="logout-btn" type="button" class="btn-logout" data-i18n="logout">로그아웃</button>
@@ -79,7 +80,7 @@
         <form id="login-form" class="login-form" autocomplete="on">
           <div class="field">
             <label for="login-user-id" data-i18n="userIdLabel">사용자 ID (ERP 사번 또는 글로벌 이메일)</label>
-            <input id="login-user-id" name="userId" type="text" data-i18n-placeholder="userIdPlaceholder" placeholder="예: admin 또는 partner@company.com" autocomplete="username" required>
+            <input id="login-user-id" name="userId" type="text" data-i18n-placeholder="userIdPlaceholder" placeholder="예: 000303 또는 partner@company.com" autocomplete="username" required>
           </div>
           <div class="field">
             <label for="login-password" data-i18n="passwordLabel">비밀번호</label>
@@ -88,6 +89,18 @@
           <div id="login-error" class="login-error" role="alert" hidden></div>
           <button id="login-submit" type="submit" class="login-submit" data-i18n="loginBtn">통합 로그인</button>
         </form>
+        <div class="oauth-divider" role="separator">
+          <span data-i18n="oauthDivider">또는 사전 등록된 Google 계정</span>
+        </div>
+        <a id="google-login-btn" href="/api/auth/google" class="google-login-btn">
+          <svg class="google-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
+            <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
+            <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/>
+            <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/>
+          </svg>
+          <span id="google-login-label" data-i18n="googleLoginBtn">Google 계정으로 로그인</span>
+        </a>
         <p class="login-footnote" data-i18n="loginFootnote">
           해외 현지 직원 및 거래처(바이어) 계정은 본사 담당 부서를 통해 발급·권한이 부여됩니다.
         </p>
@@ -235,6 +248,263 @@
         </div>
       </section>
     </div>
+
+    <!-- 3-B. 관리자 전용 통합 계정 · Google 로그인 연동 관리 콘솔 -->
+    <section id="admin-console" class="admin-console" aria-labelledby="admin-title" hidden>
+      <div class="admin-head">
+        <div>
+          <span class="eyebrow">UNIFIED IDENTITY &amp; GOOGLE OAUTH CONSOLE</span>
+          <h2 id="admin-title" data-i18n="adminTitle">통합 계정 및 Google 로그인 관리</h2>
+          <p data-i18n="adminSubtitle">명령어 입력 없이 본사 ERP ↔ Google 이메일 연동, 해외 직원·바이어 계정 발급, 접속 차단 로그를 화면에서 관리합니다.</p>
+        </div>
+        <div class="admin-head-actions">
+          <button id="admin-refresh-btn" type="button" class="btn-ghost" data-i18n="adminRefreshBtn">새로고침</button>
+          <button id="admin-back-btn" type="button" class="btn-admin-back" data-i18n="adminBackBtn">← 서비스 홈으로</button>
+        </div>
+      </div>
+
+      <div class="admin-oauth-bar">
+        <div class="admin-oauth-info">
+          <span id="admin-oauth-badge" class="access-badge pending">Google OAuth 확인 중</span>
+          <span class="admin-uri-label">승인된 리디렉션 URI:</span>
+          <code id="admin-redirect-uri" class="admin-uri-code">http://localhost:4173/api/auth/google/callback</code>
+        </div>
+        <button id="admin-copy-uri-btn" type="button" class="btn-ghost" data-i18n="adminCopyUri">콜백 URI 복사</button>
+      </div>
+
+      <div id="admin-notice" class="admin-notice" role="status" hidden></div>
+
+      <div class="admin-tabs" role="tablist">
+        <button type="button" class="admin-tab is-active" data-admin-tab="erp">
+          <span data-i18n="adminTabErp">1. 본사 ERP ↔ Google 연동</span>
+          <b id="admin-count-erp" class="tab-count">0</b>
+        </button>
+        <button type="button" class="admin-tab" data-admin-tab="global">
+          <span data-i18n="adminTabGlobal">2. 해외 직원 · 바이어 계정</span>
+          <b id="admin-count-global" class="tab-count">0</b>
+        </button>
+        <button type="button" class="admin-tab" data-admin-tab="audit">
+          <span data-i18n="adminTabAudit">3. 최근 접속 · Google 차단 로그</span>
+          <b id="admin-count-audit" class="tab-count">0</b>
+        </button>
+      </div>
+
+      <!-- 탭 1: 본사 ERP 계정 <-> Google 이메일 연동 -->
+      <div id="admin-panel-erp" class="admin-panel">
+        <div class="admin-card">
+          <h3 id="erp-form-title" data-i18n="erpFormTitle">본사 ERP 사번 Google 이메일 연동 · 관리자 지정</h3>
+          <p class="admin-card-desc" data-i18n="erpFormDesc">본사 ERP 사번(예: 000303)과 직원의 Google 이메일을 연결하면, Google 로그인 시 해당 사번의 ERP 서비스 권한이 그대로 적용됩니다. (IT팀·시스템 그룹 사번 및 .env ADMIN_USER_IDS 사번은 자동 관리자 인식)</p>
+          <form id="erp-google-form" class="admin-form">
+            <div class="admin-grid-4">
+              <div class="field">
+                <label for="erp-link-id" data-i18n="erpIdLabel">본사 ERP 사번 (ID) *</label>
+                <input id="erp-link-id" type="text" placeholder="예: 000303" required>
+              </div>
+              <div class="field">
+                <label for="erp-link-email" data-i18n="erpEmailLabel">연동할 Google 이메일 (선택)</label>
+                <input id="erp-link-email" type="email" placeholder="예: user@gmail.com">
+              </div>
+              <div class="field">
+                <label for="erp-link-name" data-i18n="erpNameLabel">직원 이름 (선택)</label>
+                <input id="erp-link-name" type="text" placeholder="예: 박용현">
+              </div>
+              <div class="field">
+                <label for="erp-link-countries" data-i18n="allowedCountriesLabel">접속 허용 국가</label>
+                <input id="erp-link-countries" type="text" value="*" placeholder="* (전체) 또는 KR,CN,TH">
+              </div>
+            </div>
+            <div class="admin-checks-row">
+              <label class="admin-check">
+                <input id="erp-link-is-admin" type="checkbox">
+                <span data-i18n="erpAdminCheck">이 사번에 글로벌 포털 [계정 관리] 콘솔 권한 부여</span>
+              </label>
+            </div>
+            <div class="admin-form-actions">
+              <button id="erp-link-submit" type="submit" class="admin-primary-btn" data-i18n="erpSaveBtn">ERP 프로필 · Google 연동 저장</button>
+              <button id="erp-link-reset" type="button" class="btn-ghost" data-i18n="adminResetForm">입력 초기화</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="admin-card">
+          <div class="admin-table-toolbar">
+            <h3 data-i18n="erpListTitle">등록된 본사 ERP 보안 프로필 목록</h3>
+            <input id="erp-search-input" type="search" class="admin-search-input" placeholder="사번 · 이름 · Google 이메일 검색">
+          </div>
+          <div class="admin-table-wrap">
+            <table class="admin-table">
+              <thead>
+                <tr>
+                  <th>ERP 사번 (ID)</th>
+                  <th data-i18n="colName">이름</th>
+                  <th>Google Email</th>
+                  <th data-i18n="colCountries">허용 국가</th>
+                  <th>권한 · OTP</th>
+                  <th data-i18n="colUpdated">최근 변경</th>
+                  <th data-i18n="colActions">관리</th>
+                </tr>
+              </thead>
+              <tbody id="erp-profiles-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- 탭 2: 해외 거점 직원 · 거래처(바이어) 글로벌 계정 관리 -->
+      <div id="admin-panel-global" class="admin-panel" hidden>
+        <div class="admin-card">
+          <h3 id="global-form-title" data-i18n="globalFormTitle">해외 직원 · 거래처(바이어) 계정 발급 및 수정</h3>
+          <p class="admin-card-desc" data-i18n="globalFormDesc">본사 ERP 계정이 없는 해외 현지 직원이나 거래처 바이어에게 계정(비밀번호 또는 Google 로그인 전용)과 허용 서비스를 부여합니다.</p>
+          <form id="global-user-form" class="admin-form">
+            <div class="admin-grid-3">
+              <div class="field">
+                <label for="g-account-type" data-i18n="globalTypeLabel">계정 유형 *</label>
+                <select id="g-account-type">
+                  <option value="GLOBAL_STAFF">해외 거점 직원 (GLOBAL_STAFF)</option>
+                  <option value="PARTNER">해외 파트너 · 바이어 (PARTNER)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="g-user-id" data-i18n="globalIdLabel">로그인 ID (또는 Google 이메일) *</label>
+                <input id="g-user-id" type="text" placeholder="예: partner@gmail.com 또는 staff@duksan.kr" required>
+              </div>
+              <div class="field">
+                <label for="g-user-name" data-i18n="globalNameLabel">사용자 표시 이름 *</label>
+                <input id="g-user-name" type="text" placeholder="예: Zhang Wei / Siam Chem Buyer" required>
+              </div>
+            </div>
+
+            <div class="admin-grid-3">
+              <div class="field">
+                <label for="g-google-email" data-i18n="globalEmailLabel">별도 연동 Google 이메일 (선택)</label>
+                <input id="g-google-email" type="email" placeholder="ID가 이미 Google 이메일이면 비워두세요">
+              </div>
+              <div class="field">
+                <label for="g-country-code" data-i18n="globalCountryLabel">소속 국가 코드</label>
+                <input id="g-country-code" type="text" value="GLOBAL" placeholder="CN, TH, US, VN, GLOBAL">
+              </div>
+              <div class="field">
+                <label for="g-allowed-countries" data-i18n="allowedCountriesLabel">접속 허용 국가</label>
+                <input id="g-allowed-countries" type="text" value="*" placeholder="* (전체) 또는 TH,KR">
+              </div>
+            </div>
+
+            <div id="g-partner-fields" class="admin-grid-2 admin-subbox" hidden>
+              <div class="field">
+                <label for="g-cust-seq" data-i18n="partnerSeqLabel">ERP 거래처 코드 (custSeq)</label>
+                <input id="g-cust-seq" type="number" placeholder="예: 10452">
+              </div>
+              <div class="field">
+                <label for="g-partner-name" data-i18n="partnerNameLabel">거래처 회사명</label>
+                <input id="g-partner-name" type="text" placeholder="예: Siam Chemical Co., Ltd.">
+              </div>
+            </div>
+
+            <div class="admin-grid-2">
+              <div class="field">
+                <label for="g-password" data-i18n="globalPwdLabel">비밀번호 (수정 시 비워두면 기존 유지)</label>
+                <input id="g-password" type="password" autocomplete="new-password" placeholder="신규 발급 시 입력 (Google 전용 체크 시 생략 가능)">
+              </div>
+              <div class="field">
+                <label for="g-remark" data-i18n="globalRemarkLabel">비고 / 메모</label>
+                <input id="g-remark" type="text" placeholder="담당 부서 또는 발급 사유 메모">
+              </div>
+            </div>
+
+            <div class="admin-checks-row">
+              <label class="admin-check">
+                <input id="g-google-only" type="checkbox">
+                <span data-i18n="googleOnlyCheck">Google 전용 로그인 (비밀번호 없이 Google로만 접속)</span>
+              </label>
+              <span class="admin-checks-sep">|</span>
+              <label class="admin-check">
+                <input id="g-perm-portal" type="checkbox" checked>
+                <span>덕산 포탈 (Portal)</span>
+              </label>
+              <label class="admin-check">
+                <input id="g-perm-bi" type="checkbox">
+                <span>DUKSAN BI</span>
+              </label>
+              <label class="admin-check">
+                <input id="g-perm-wms" type="checkbox">
+                <span>Duksan WMS</span>
+              </label>
+              <span class="admin-checks-sep">|</span>
+              <label class="admin-check">
+                <input id="g-is-active" type="checkbox" checked>
+                <span data-i18n="accountActiveCheck">계정 활성</span>
+              </label>
+            </div>
+
+            <div class="admin-form-actions">
+              <button id="global-user-submit" type="submit" class="admin-primary-btn" data-i18n="globalSaveBtn">글로벌 계정 저장</button>
+              <button id="global-user-reset" type="button" class="btn-ghost" data-i18n="adminResetForm">입력 초기화</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="admin-card">
+          <div class="admin-table-toolbar">
+            <h3 data-i18n="globalListTitle">등록된 해외 직원 · 바이어 계정 목록</h3>
+            <div class="admin-toolbar-controls">
+              <select id="global-type-filter" class="admin-select-sm">
+                <option value="ALL">전체 유형</option>
+                <option value="GLOBAL_STAFF">해외 직원 (GLOBAL_STAFF)</option>
+                <option value="PARTNER">바이어 (PARTNER)</option>
+              </select>
+              <input id="global-search-input" type="search" class="admin-search-input" placeholder="계정 ID · 이름 · 거래처 검색">
+            </div>
+          </div>
+          <div class="admin-table-wrap">
+            <table class="admin-table">
+              <thead>
+                <tr>
+                  <th>계정 ID / Google</th>
+                  <th data-i18n="colNamePartner">이름 · 거래처</th>
+                  <th data-i18n="colTypeCountry">유형 · 국가</th>
+                  <th data-i18n="colServices">허용 서비스</th>
+                  <th data-i18n="colStatus">보안 · 상태</th>
+                  <th data-i18n="colActions">관리</th>
+                </tr>
+              </thead>
+              <tbody id="global-users-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- 탭 3: 최근 접속 · Google 미등록 로그인 시도 감사 로그 -->
+      <div id="admin-panel-audit" class="admin-panel" hidden>
+        <div class="admin-card">
+          <div class="admin-table-toolbar">
+            <div>
+              <h3 data-i18n="auditListTitle">최근 인증 및 Google 로그인 감사 로그</h3>
+              <p class="admin-card-desc admin-no-margin" data-i18n="auditListDesc">미등록 Google 이메일로 로그인을 시도해 차단된 항목(GOOGLE_LOGIN_DENIED)은 우측 버튼으로 즉시 ERP 연동 또는 글로벌 계정 발급이 가능합니다.</p>
+            </div>
+            <select id="audit-filter-select" class="admin-select-sm">
+              <option value="ALL">전체 로그 (최근 80건)</option>
+              <option value="GOOGLE">Google 로그인 · 차단만</option>
+              <option value="DENIED">로그인 실패 · 차단만</option>
+            </select>
+          </div>
+          <div class="admin-table-wrap">
+            <table class="admin-table">
+              <thead>
+                <tr>
+                  <th data-i18n="colTime">시각</th>
+                  <th data-i18n="colEvent">이벤트</th>
+                  <th>계정 / 이메일</th>
+                  <th>유형</th>
+                  <th>IP · 국가</th>
+                  <th data-i18n="colDetailAction">상세 내역 및 원클릭 승인</th>
+                </tr>
+              </thead>
+              <tbody id="audit-logs-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
 
     <!-- 4. TOTP 2차 인증 설정 모달 -->
     <div id="mfa-modal" class="modal-backdrop" hidden>

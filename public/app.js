@@ -15,6 +15,24 @@ let sessionState = null;
 let healthState = null;
 let pendingMfaToken = null;
 let pendingMfaSetupToken = null;
+let activeOAuthError = consumeOAuthRedirectParams();
+
+function consumeOAuthRedirectParams() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('oauth_error');
+    if (!code) return null;
+    const email = params.get('email') || '';
+    params.delete('oauth_error');
+    params.delete('email');
+    const cleanQuery = params.toString();
+    const cleanUrl = `${window.location.pathname}${cleanQuery ? `?${cleanQuery}` : ''}${window.location.hash}`;
+    window.history.replaceState({}, '', cleanUrl);
+    return { code, email };
+  } catch {
+    return null;
+  }
+}
 
 const cards = [...document.querySelectorAll('[data-service]')];
 const search = document.querySelector('#service-search');
@@ -37,6 +55,8 @@ const loginUserId = document.querySelector('#login-user-id');
 const loginPassword = document.querySelector('#login-password');
 const loginError = document.querySelector('#login-error');
 const loginSubmit = document.querySelector('#login-submit');
+const googleLoginBtn = document.querySelector('#google-login-btn');
+const googleLoginLabel = document.querySelector('#google-login-label');
 
 const mfaForm = document.querySelector('#mfa-form');
 const mfaOtpInput = document.querySelector('#mfa-otp-input');
@@ -58,6 +78,59 @@ const refreshPermBtn = document.querySelector('#refresh-perm-btn');
 const clockHq = document.querySelector('#clock-hq');
 const clockLocal = document.querySelector('#clock-local');
 
+const adminConsoleBtn = document.querySelector('#admin-console-btn');
+const adminConsole = document.querySelector('#admin-console');
+const adminRefreshBtn = document.querySelector('#admin-refresh-btn');
+const adminBackBtn = document.querySelector('#admin-back-btn');
+const adminOauthBadge = document.querySelector('#admin-oauth-badge');
+const adminRedirectUri = document.querySelector('#admin-redirect-uri');
+const adminCopyUriBtn = document.querySelector('#admin-copy-uri-btn');
+const adminNotice = document.querySelector('#admin-notice');
+
+const erpGoogleForm = document.querySelector('#erp-google-form');
+const erpLinkId = document.querySelector('#erp-link-id');
+const erpLinkEmail = document.querySelector('#erp-link-email');
+const erpLinkName = document.querySelector('#erp-link-name');
+const erpLinkCountries = document.querySelector('#erp-link-countries');
+const erpLinkIsAdmin = document.querySelector('#erp-link-is-admin');
+const erpLinkReset = document.querySelector('#erp-link-reset');
+const erpSearchInput = document.querySelector('#erp-search-input');
+const erpProfilesTbody = document.querySelector('#erp-profiles-tbody');
+
+const globalUserForm = document.querySelector('#global-user-form');
+const gAccountType = document.querySelector('#g-account-type');
+const gUserId = document.querySelector('#g-user-id');
+const gUserName = document.querySelector('#g-user-name');
+const gGoogleEmail = document.querySelector('#g-google-email');
+const gCountryCode = document.querySelector('#g-country-code');
+const gAllowedCountries = document.querySelector('#g-allowed-countries');
+const gPartnerFields = document.querySelector('#g-partner-fields');
+const gCustSeq = document.querySelector('#g-cust-seq');
+const gPartnerName = document.querySelector('#g-partner-name');
+const gPassword = document.querySelector('#g-password');
+const gRemark = document.querySelector('#g-remark');
+const gGoogleOnly = document.querySelector('#g-google-only');
+const gPermPortal = document.querySelector('#g-perm-portal');
+const gPermBi = document.querySelector('#g-perm-bi');
+const gPermWms = document.querySelector('#g-perm-wms');
+const gIsActive = document.querySelector('#g-is-active');
+const globalUserReset = document.querySelector('#global-user-reset');
+const globalTypeFilter = document.querySelector('#global-type-filter');
+const globalSearchInput = document.querySelector('#global-search-input');
+const globalUsersTbody = document.querySelector('#global-users-tbody');
+
+const auditFilterSelect = document.querySelector('#audit-filter-select');
+const auditLogsTbody = document.querySelector('#audit-logs-tbody');
+
+let adminViewOpen = false;
+let activeAdminTab = 'erp';
+let adminData = {
+  googleOAuth: { enabled: false, redirectUri: '' },
+  erpProfiles: [],
+  globalUsers: [],
+  auditLogs: [],
+};
+
 function t(key, vars = {}) {
   const dict = window.DUKSAN_I18N?.[currentLang] || window.DUKSAN_I18N?.ko || {};
   let str = dict[key] ?? window.DUKSAN_I18N?.ko?.[key] ?? key;
@@ -67,7 +140,7 @@ function t(key, vars = {}) {
   return str;
 }
 
-function mapApiError(errorCode, fallbackMsg) {
+function mapApiError(errorCode, fallbackMsg, vars = {}) {
   const codeMap = {
     EMPTY_USER_ID: 'errEmptyId',
     INVALID_CREDENTIALS: 'errInvalidCred',
@@ -77,11 +150,25 @@ function mapApiError(errorCode, fallbackMsg) {
     INVALID_OTP: 'errInvalidOtp',
     MFA_EXPIRED: 'errMfaExpired',
     AUTH_SERVER_ERROR: 'errServer',
+    GOOGLE_NOT_CONFIGURED: 'errGoogleNotConfigured',
+    GOOGLE_CANCELLED: 'errGoogleCancelled',
+    GOOGLE_STATE_MISMATCH: 'errGoogleState',
+    GOOGLE_ACCOUNT_NOT_REGISTERED: 'errGoogleUnregistered',
+    GOOGLE_EMAIL_UNVERIFIED: 'errGoogleUnverified',
+    GOOGLE_OAUTH_FAILED: 'errGoogleFailed',
   };
   if (errorCode && codeMap[errorCode]) {
-    return t(codeMap[errorCode]);
+    return t(codeMap[errorCode], vars);
   }
   return fallbackMsg || t('errServer');
+}
+
+function renderActiveOAuthError() {
+  if (!activeOAuthError) return;
+  loginError.textContent = mapApiError(activeOAuthError.code, null, {
+    email: activeOAuthError.email || '-',
+  });
+  loginError.hidden = false;
 }
 
 function updateDualClock() {
@@ -129,6 +216,9 @@ function applyLanguage(lang) {
     renderAuthenticatedView(sessionState);
   } else if (sessionState) {
     updateDbIndicator(sessionState.dbName, sessionState.isDevDb);
+    renderActiveOAuthError();
+  } else {
+    renderActiveOAuthError();
   }
   applyHealthBadges();
 }
@@ -263,18 +353,29 @@ function applyAuthorizedServices(services = {}) {
   return allowedCount;
 }
 
-function showLoginScreen(dbName, isDevDb) {
-  sessionState = { authenticated: false, dbName, isDevDb };
+function showLoginScreen(dbName, isDevDb, googleAuthEnabled = true) {
+  sessionState = { authenticated: false, dbName, isDevDb, googleAuthEnabled, isAdmin: false };
   pendingMfaToken = null;
+  adminViewOpen = false;
   authLoading.hidden = true;
   portalContent.hidden = true;
+  if (adminConsole) adminConsole.hidden = true;
+  if (adminConsoleBtn) {
+    adminConsoleBtn.hidden = true;
+    adminConsoleBtn.classList.remove('is-active');
+  }
   headerNav.hidden = true;
   headerUser.hidden = true;
   headerCaption.hidden = false;
   mfaStepCard.hidden = true;
   loginStepCard.hidden = false;
   authGate.hidden = false;
+  if (googleLoginBtn) {
+    googleLoginBtn.classList.remove('is-loading');
+    if (googleLoginLabel) googleLoginLabel.textContent = t('googleLoginBtn');
+  }
   updateDbIndicator(dbName, isDevDb);
+  renderActiveOAuthError();
   loginUserId.focus();
 }
 
@@ -289,12 +390,23 @@ function showMfaChallengeScreen(mfaToken) {
 
 function renderAuthenticatedView(data) {
   sessionState = { ...data, authenticated: true };
+  const isAdmin = Boolean(data.isAdmin);
+  if (!isAdmin) {
+    adminViewOpen = false;
+  }
+
   authLoading.hidden = true;
   authGate.hidden = true;
   headerCaption.hidden = true;
   headerNav.hidden = false;
   headerUser.hidden = false;
-  portalContent.hidden = false;
+  portalContent.hidden = adminViewOpen;
+  if (adminConsole) adminConsole.hidden = !adminViewOpen;
+
+  if (adminConsoleBtn) {
+    adminConsoleBtn.hidden = !isAdmin;
+    adminConsoleBtn.classList.toggle('is-active', adminViewOpen);
+  }
 
   const { user, services, dbName, isDevDb, mfaEnabled } = data;
   updateDbIndicator(dbName, isDevDb);
@@ -326,13 +438,18 @@ async function fetchSession() {
     const res = await fetch('/api/auth/me', { credentials: 'same-origin', cache: 'no-store' });
     const data = await res.json();
     if (res.ok && data.authenticated) {
+      activeOAuthError = null;
       renderAuthenticatedView(data);
       fetchHealth();
+    } else if (res.ok && data.mfaRequired && data.mfaToken) {
+      activeOAuthError = null;
+      showLoginScreen(data.dbName, data.isDevDb, data.googleAuthEnabled);
+      showMfaChallengeScreen(data.mfaToken);
     } else {
-      showLoginScreen(data.dbName, data.isDevDb);
+      showLoginScreen(data.dbName, data.isDevDb, data.googleAuthEnabled);
     }
   } catch {
-    showLoginScreen(null, false);
+    showLoginScreen(null, false, false);
     loginError.textContent = t('errServer');
     loginError.hidden = false;
   }
@@ -373,8 +490,22 @@ cards.forEach((card) => {
 });
 
 // --- 1단계 로그인 ---
+if (googleLoginBtn) {
+  googleLoginBtn.addEventListener('click', (event) => {
+    if (sessionState && sessionState.googleAuthEnabled === false) {
+      event.preventDefault();
+      activeOAuthError = { code: 'GOOGLE_NOT_CONFIGURED', email: '' };
+      renderActiveOAuthError();
+      return;
+    }
+    googleLoginBtn.classList.add('is-loading');
+    if (googleLoginLabel) googleLoginLabel.textContent = t('googleRedirecting');
+  });
+}
+
 loginForm.addEventListener('submit', async (event) => {
   event.preventDefault();
+  activeOAuthError = null;
   loginError.hidden = true;
   const userId = loginUserId.value.trim();
   const password = loginPassword.value;
@@ -449,8 +580,13 @@ mfaForm.addEventListener('submit', async (event) => {
   }
 });
 
-mfaBackBtn.addEventListener('click', () => {
-  showLoginScreen(sessionState?.dbName, sessionState?.isDevDb);
+mfaBackBtn.addEventListener('click', async () => {
+  try {
+    await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+  } catch {
+    // 무시
+  }
+  showLoginScreen(sessionState?.dbName, sessionState?.isDevDb, sessionState?.googleAuthEnabled);
 });
 
 // --- TOTP 설정 모달 ---
@@ -523,6 +659,615 @@ mfaDisableBtn.addEventListener('click', async () => {
 mfaCloseBtn.addEventListener('click', () => {
   mfaModal.hidden = true;
 });
+
+// --- 관리자 전용 통합 계정 · Google 로그인 관리 콘솔 ---
+function escapeHtml(val) {
+  return String(val ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+function formatShortTime(isoStr) {
+  if (!isoStr) return '-';
+  try {
+    const d = new Date(isoStr);
+    if (Number.isNaN(d.getTime())) return isoStr;
+    return new Intl.DateTimeFormat('ko-KR', {
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    }).format(d);
+  } catch {
+    return isoStr;
+  }
+}
+
+function showAdminNotice(msg, isError = false) {
+  if (!adminNotice) return;
+  adminNotice.textContent = msg;
+  adminNotice.classList.toggle('is-error', isError);
+  adminNotice.hidden = false;
+}
+
+function switchAdminTab(tabName) {
+  activeAdminTab = tabName;
+  document.querySelectorAll('[data-admin-tab]').forEach((btn) => {
+    btn.classList.toggle('is-active', btn.dataset.adminTab === tabName);
+  });
+  const panels = {
+    erp: document.querySelector('#admin-panel-erp'),
+    global: document.querySelector('#admin-panel-global'),
+    audit: document.querySelector('#admin-panel-audit'),
+  };
+  for (const [k, el] of Object.entries(panels)) {
+    if (el) el.hidden = k !== tabName;
+  }
+}
+
+function toggleAdminConsole(open) {
+  if (!sessionState?.isAdmin) return;
+  adminViewOpen = open;
+  portalContent.hidden = open;
+  adminConsole.hidden = !open;
+  adminConsoleBtn.classList.toggle('is-active', open);
+  if (open) {
+    adminNotice.hidden = true;
+    loadAdminOverview();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+}
+
+function renderAdminOAuthBanner() {
+  const info = adminData.googleOAuth || { enabled: false, redirectUri: '' };
+  if (adminRedirectUri && info.redirectUri) {
+    adminRedirectUri.textContent = info.redirectUri;
+  }
+  if (adminOauthBadge) {
+    if (info.enabled) {
+      adminOauthBadge.textContent = '● Google OAuth 활성';
+      adminOauthBadge.className = 'access-badge allowed';
+    } else {
+      adminOauthBadge.textContent = '● .env Google 키 미설정';
+      adminOauthBadge.className = 'access-badge pending';
+    }
+  }
+}
+
+function renderErpProfilesTable() {
+  if (!erpProfilesTbody) return;
+  const q = (erpSearchInput?.value || '').trim().toLowerCase();
+  const rows = (adminData.erpProfiles || []).filter((r) => {
+    if (!q) return true;
+    return (
+      String(r.user_id || '').toLowerCase().includes(q) ||
+      String(r.user_name || '').toLowerCase().includes(q) ||
+      String(r.google_email || '').toLowerCase().includes(q)
+    );
+  });
+
+  document.querySelector('#admin-count-erp').textContent = String((adminData.erpProfiles || []).length);
+
+  if (rows.length === 0) {
+    erpProfilesTbody.innerHTML =
+      '<tr><td colspan="7" class="admin-empty-cell">연동된 본사 ERP 프로필이 없습니다. 상단 폼에서 ERP 사번(예: 000303)과 Google 이메일을 입력해 저장하세요.</td></tr>';
+    return;
+  }
+
+  erpProfilesTbody.innerHTML = rows
+    .map((r) => {
+      const uid = escapeHtml(r.user_id);
+      const uname = escapeHtml(r.user_name || '-');
+      const gemail = r.google_email
+        ? `<span class="admin-pill teal">${escapeHtml(r.google_email)}</span>`
+        : '<span class="admin-subtext">미연동</span>';
+      const countries = escapeHtml(r.allowed_countries || '*');
+      const badges = [
+        r.is_admin ? '<span class="admin-pill amber">관리자</span>' : '',
+        r.mfa_enabled ? '<span class="admin-pill blue">OTP 활성</span>' : '',
+      ]
+        .filter(Boolean)
+        .join('') || '<span class="admin-subtext">일반</span>';
+      const updated = escapeHtml(formatShortTime(r.updated_at));
+
+      return `<tr>
+        <td><strong>${uid}</strong></td>
+        <td>${uname}</td>
+        <td>${gemail}</td>
+        <td><code>${countries}</code></td>
+        <td>${badges}</td>
+        <td><span class="admin-subtext">${updated}</span></td>
+        <td>
+          <div class="admin-row-actions">
+            <button type="button" class="btn-xs" data-erp-action="edit" data-user-id="${uid}">수정</button>
+            ${r.mfa_enabled ? `<button type="button" class="btn-xs" data-erp-action="reset-mfa" data-user-id="${uid}">OTP 초기화</button>` : ''}
+            ${r.google_email ? `<button type="button" class="btn-xs danger" data-erp-action="unlink" data-user-id="${uid}">Google 해제</button>` : ''}
+          </div>
+        </td>
+      </tr>`;
+    })
+    .join('');
+}
+
+function renderGlobalUsersTable() {
+  if (!globalUsersTbody) return;
+  const q = (globalSearchInput?.value || '').trim().toLowerCase();
+  const typeFilter = globalTypeFilter?.value || 'ALL';
+
+  const rows = (adminData.globalUsers || []).filter((r) => {
+    if (typeFilter !== 'ALL' && r.account_type !== typeFilter) return false;
+    if (!q) return true;
+    return (
+      String(r.user_id || '').toLowerCase().includes(q) ||
+      String(r.google_email || '').toLowerCase().includes(q) ||
+      String(r.user_name || '').toLowerCase().includes(q) ||
+      String(r.partner_name || '').toLowerCase().includes(q)
+    );
+  });
+
+  document.querySelector('#admin-count-global').textContent = String((adminData.globalUsers || []).length);
+
+  if (rows.length === 0) {
+    globalUsersTbody.innerHTML =
+      '<tr><td colspan="6" class="admin-empty-cell">조건에 해당하는 해외 직원 · 바이어 계정이 없습니다.</td></tr>';
+    return;
+  }
+
+  globalUsersTbody.innerHTML = rows
+    .map((r) => {
+      const uid = escapeHtml(r.user_id);
+      const googleSub = r.google_email
+        ? `<span class="admin-subtext">Google: ${escapeHtml(r.google_email)}</span>`
+        : r.user_id.includes('@')
+          ? '<span class="admin-subtext">ID 이메일로 Google 매칭 가능</span>'
+          : '';
+      const partnerSub =
+        r.account_type === 'PARTNER' && (r.partner_name || r.partner_cust_seq)
+          ? `<span class="admin-subtext">${escapeHtml(r.partner_name || '')}${r.partner_cust_seq ? ` (#${escapeHtml(r.partner_cust_seq)})` : ''}</span>`
+          : r.remark
+            ? `<span class="admin-subtext">${escapeHtml(r.remark)}</span>`
+            : '';
+
+      const typePill =
+        r.account_type === 'PARTNER'
+          ? '<span class="admin-pill purple">PARTNER</span>'
+          : '<span class="admin-pill teal">GLOBAL_STAFF</span>';
+      const countryInfo = `<span class="admin-subtext">${escapeHtml(r.country_code)} · 허용: ${escapeHtml(r.allowed_countries)}</span>`;
+
+      const perms = [
+        r.can_access_portal ? '<span class="admin-pill teal">Portal</span>' : '',
+        r.can_access_bi ? '<span class="admin-pill blue">BI</span>' : '',
+        r.can_access_wms ? '<span class="admin-pill purple">WMS</span>' : '',
+      ]
+        .filter(Boolean)
+        .join('') || '<span class="admin-pill rose">권한 없음</span>';
+
+      const statusBadge = r.is_active
+        ? '<span class="admin-pill teal">활성</span>'
+        : '<span class="admin-pill rose">중지됨</span>';
+      const otpBadge = r.mfa_enabled ? '<span class="admin-pill blue">OTP</span>' : '';
+
+      return `<tr>
+        <td><strong>${uid}</strong>${googleSub}</td>
+        <td>${escapeHtml(r.user_name)}${partnerSub}</td>
+        <td>${typePill}${countryInfo}</td>
+        <td>${perms}</td>
+        <td>${statusBadge}${otpBadge}</td>
+        <td>
+          <div class="admin-row-actions">
+            <button type="button" class="btn-xs" data-g-action="edit" data-user-id="${uid}">수정</button>
+            <button type="button" class="btn-xs" data-g-action="toggle" data-user-id="${uid}" data-active="${r.is_active ? '1' : '0'}">${r.is_active ? '중지' : '활성화'}</button>
+            ${r.mfa_enabled ? `<button type="button" class="btn-xs" data-g-action="reset-mfa" data-user-id="${uid}">OTP 해제</button>` : ''}
+            <button type="button" class="btn-xs danger" data-g-action="delete" data-user-id="${uid}">삭제</button>
+          </div>
+        </td>
+      </tr>`;
+    })
+    .join('');
+}
+
+function renderAuditLogsTable() {
+  if (!auditLogsTbody) return;
+  const filter = auditFilterSelect?.value || 'ALL';
+  const rows = (adminData.auditLogs || []).filter((r) => {
+    const ev = String(r.event_type || '');
+    if (filter === 'GOOGLE') return ev.includes('GOOGLE');
+    if (filter === 'DENIED') return /FAIL|DENIED|BLOCKED/.test(ev);
+    return true;
+  });
+
+  document.querySelector('#admin-count-audit').textContent = String((adminData.auditLogs || []).length);
+
+  if (rows.length === 0) {
+    auditLogsTbody.innerHTML =
+      '<tr><td colspan="6" class="admin-empty-cell">표시할 감사 로그가 없습니다.</td></tr>';
+    return;
+  }
+
+  auditLogsTbody.innerHTML = rows
+    .map((r) => {
+      const ev = String(r.event_type || '');
+      let pillClass = '';
+      if (/OK|LAUNCH|LINK|UPSERT/.test(ev)) pillClass = 'teal';
+      else if (/FAIL|DENIED|BLOCKED|DELETE/.test(ev)) pillClass = 'rose';
+      else if (/MFA|ADMIN/.test(ev)) pillClass = 'amber';
+
+      const uidRaw = String(r.user_id || '');
+      const uid = escapeHtml(uidRaw || '-');
+      const isDeniedGoogleEmail = ev === 'GOOGLE_LOGIN_DENIED' && uidRaw.includes('@');
+      const quickButtons = isDeniedGoogleEmail
+        ? `<div class="admin-row-actions">
+            <button type="button" class="btn-xs accent" data-audit-approve="erp" data-email="${uid}">ERP 계정에 연동</button>
+            <button type="button" class="btn-xs accent" data-audit-approve="global" data-email="${uid}">글로벌 계정 발급</button>
+           </div>`
+        : '';
+
+      return `<tr>
+        <td><span class="admin-subtext">${escapeHtml(formatShortTime(r.created_at))}</span></td>
+        <td><span class="admin-pill ${pillClass}">${escapeHtml(ev)}</span></td>
+        <td><strong>${uid}</strong></td>
+        <td>${escapeHtml(r.account_type || '-')}</td>
+        <td><span class="admin-subtext">${escapeHtml(r.client_ip || '-')}${r.country_code ? ` (${escapeHtml(r.country_code)})` : ''}</span></td>
+        <td>
+          ${r.detail ? `<span class="admin-subtext">${escapeHtml(r.detail)}</span>` : ''}
+          ${quickButtons}
+        </td>
+      </tr>`;
+    })
+    .join('');
+}
+
+function renderAllAdminPanels() {
+  renderAdminOAuthBanner();
+  renderErpProfilesTable();
+  renderGlobalUsersTable();
+  renderAuditLogsTable();
+}
+
+async function loadAdminOverview() {
+  try {
+    const res = await fetch('/api/admin/overview', { credentials: 'same-origin', cache: 'no-store' });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      showAdminNotice(data.error || '관리자 데이터를 불러올 수 없습니다.', true);
+      return;
+    }
+    adminData = data;
+    renderAllAdminPanels();
+  } catch {
+    showAdminNotice(t('errServer'), true);
+  }
+}
+
+function resetErpForm() {
+  erpGoogleForm.reset();
+  erpLinkCountries.value = '*';
+  if (erpLinkIsAdmin) erpLinkIsAdmin.checked = false;
+}
+
+function syncPartnerFieldsVisibility() {
+  if (gPartnerFields) {
+    gPartnerFields.hidden = gAccountType.value !== 'PARTNER';
+  }
+}
+
+function syncGoogleOnlyPasswordState() {
+  if (!gPassword || !gGoogleOnly) return;
+  gPassword.disabled = gGoogleOnly.checked;
+  if (gGoogleOnly.checked) gPassword.value = '';
+}
+
+function resetGlobalUserForm() {
+  globalUserForm.reset();
+  gAccountType.value = 'GLOBAL_STAFF';
+  gCountryCode.value = 'GLOBAL';
+  gAllowedCountries.value = '*';
+  gPermPortal.checked = true;
+  gPermBi.checked = false;
+  gPermWms.checked = false;
+  gIsActive.checked = true;
+  gGoogleOnly.checked = false;
+  syncPartnerFieldsVisibility();
+  syncGoogleOnlyPasswordState();
+}
+
+if (adminConsoleBtn) {
+  adminConsoleBtn.addEventListener('click', () => toggleAdminConsole(!adminViewOpen));
+}
+if (adminBackBtn) {
+  adminBackBtn.addEventListener('click', () => toggleAdminConsole(false));
+}
+if (adminRefreshBtn) {
+  adminRefreshBtn.addEventListener('click', () => loadAdminOverview());
+}
+if (adminCopyUriBtn) {
+  adminCopyUriBtn.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(adminRedirectUri.textContent.trim());
+      const orig = adminCopyUriBtn.textContent;
+      adminCopyUriBtn.textContent = t('adminCopied');
+      setTimeout(() => {
+        adminCopyUriBtn.textContent = orig;
+      }, 1500);
+    } catch {
+      // 클립보드 미지원 환경 무시
+    }
+  });
+}
+
+document.querySelectorAll('[data-admin-tab]').forEach((btn) => {
+  btn.addEventListener('click', () => switchAdminTab(btn.dataset.adminTab));
+});
+
+headerNav.querySelectorAll('a').forEach((navLink) => {
+  navLink.addEventListener('click', () => {
+    if (adminViewOpen) toggleAdminConsole(false);
+  });
+});
+
+if (erpGoogleForm) {
+  erpGoogleForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    adminNotice.hidden = true;
+    try {
+      const res = await fetch('/api/admin/erp-google', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({
+          action: 'link',
+          userId: erpLinkId.value.trim(),
+          googleEmail: erpLinkEmail.value.trim(),
+          userName: erpLinkName.value.trim(),
+          allowedCountries: erpLinkCountries.value.trim() || '*',
+          isAdmin: Boolean(erpLinkIsAdmin?.checked),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        showAdminNotice(data.error || '저장 실패', true);
+        return;
+      }
+      adminData.erpProfiles = data.erpProfiles;
+      adminData.auditLogs = data.auditLogs;
+      renderAllAdminPanels();
+      showAdminNotice(`본사 ERP 사번(${erpLinkId.value.trim()}) 보안 프로필이 저장되었습니다.`);
+      resetErpForm();
+    } catch {
+      showAdminNotice(t('errServer'), true);
+    }
+  });
+}
+
+if (erpLinkReset) erpLinkReset.addEventListener('click', resetErpForm);
+if (erpSearchInput) erpSearchInput.addEventListener('input', renderErpProfilesTable);
+
+if (erpProfilesTbody) {
+  erpProfilesTbody.addEventListener('click', async (event) => {
+    const btn = event.target.closest('[data-erp-action]');
+    if (!btn) return;
+    const action = btn.dataset.erpAction;
+    const uid = btn.dataset.userId;
+    const row = (adminData.erpProfiles || []).find((r) => r.user_id === uid);
+    if (!row) return;
+
+    if (action === 'edit') {
+      erpLinkId.value = row.user_id;
+      erpLinkEmail.value = row.google_email || '';
+      erpLinkName.value = row.user_name || '';
+      erpLinkCountries.value = row.allowed_countries || '*';
+      if (erpLinkIsAdmin) erpLinkIsAdmin.checked = Boolean(row.is_admin);
+      erpLinkEmail.focus();
+      return;
+    }
+
+    if (action === 'unlink') {
+      if (!window.confirm(`ERP 계정 [${uid}]의 Google 이메일(${row.google_email}) 연동을 해제하시겠습니까?`)) return;
+      const res = await fetch('/api/admin/erp-google', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ action: 'unlink', userId: uid }),
+      });
+      const data = await res.json();
+      if (res.ok && data.ok) {
+        adminData.erpProfiles = data.erpProfiles;
+        adminData.auditLogs = data.auditLogs;
+        renderAllAdminPanels();
+        showAdminNotice(`ERP 계정(${uid})의 Google 이메일 연동이 해제되었습니다.`);
+      } else {
+        showAdminNotice(data.error || '해제 실패', true);
+      }
+      return;
+    }
+
+    if (action === 'reset-mfa') {
+      if (!window.confirm(`ERP 계정 [${uid}]의 2차 인증(OTP)을 초기화하시겠습니까?`)) return;
+      const res = await fetch('/api/admin/reset-mfa', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ userId: uid, accountType: 'ERP' }),
+      });
+      const data = await res.json();
+      if (res.ok && data.ok) {
+        adminData.erpProfiles = data.erpProfiles;
+        adminData.globalUsers = data.globalUsers;
+        adminData.auditLogs = data.auditLogs;
+        renderAllAdminPanels();
+        showAdminNotice(`ERP 계정(${uid})의 OTP가 초기화되었습니다.`);
+      }
+    }
+  });
+}
+
+if (gAccountType) gAccountType.addEventListener('change', syncPartnerFieldsVisibility);
+if (gGoogleOnly) gGoogleOnly.addEventListener('change', syncGoogleOnlyPasswordState);
+if (globalUserReset) globalUserReset.addEventListener('click', resetGlobalUserForm);
+if (globalSearchInput) globalSearchInput.addEventListener('input', renderGlobalUsersTable);
+if (globalTypeFilter) globalTypeFilter.addEventListener('change', renderGlobalUsersTable);
+if (auditFilterSelect) auditFilterSelect.addEventListener('change', renderAuditLogsTable);
+
+if (globalUserForm) {
+  globalUserForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    adminNotice.hidden = true;
+    try {
+      const payload = {
+        action: 'upsert',
+        accountType: gAccountType.value,
+        userId: gUserId.value.trim(),
+        userName: gUserName.value.trim(),
+        googleEmail: gGoogleEmail.value.trim(),
+        countryCode: gCountryCode.value.trim() || 'GLOBAL',
+        allowedCountries: gAllowedCountries.value.trim() || '*',
+        partnerCustSeq: gCustSeq.value.trim(),
+        partnerName: gPartnerName.value.trim(),
+        password: gPassword.value,
+        googleOnly: gGoogleOnly.checked,
+        canAccessPortal: gPermPortal.checked,
+        canAccessBi: gPermBi.checked,
+        canAccessWms: gPermWms.checked,
+        isActive: gIsActive.checked,
+        remark: gRemark.value.trim(),
+      };
+      const res = await fetch('/api/admin/global-users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        showAdminNotice(data.error || '계정 저장 실패', true);
+        return;
+      }
+      adminData.globalUsers = data.globalUsers;
+      adminData.auditLogs = data.auditLogs;
+      renderAllAdminPanels();
+      showAdminNotice(`글로벌 계정(${payload.userId})이 저장되었습니다.`);
+      resetGlobalUserForm();
+    } catch {
+      showAdminNotice(t('errServer'), true);
+    }
+  });
+}
+
+if (globalUsersTbody) {
+  globalUsersTbody.addEventListener('click', async (event) => {
+    const btn = event.target.closest('[data-g-action]');
+    if (!btn) return;
+    const action = btn.dataset.gAction;
+    const uid = btn.dataset.userId;
+    const row = (adminData.globalUsers || []).find((r) => r.user_id === uid);
+    if (!row) return;
+
+    if (action === 'edit') {
+      gAccountType.value = row.account_type || 'GLOBAL_STAFF';
+      gUserId.value = row.user_id;
+      gUserName.value = row.user_name || '';
+      gGoogleEmail.value = row.google_email || '';
+      gCountryCode.value = row.country_code || 'GLOBAL';
+      gAllowedCountries.value = row.allowed_countries || '*';
+      gCustSeq.value = row.partner_cust_seq || '';
+      gPartnerName.value = row.partner_name || '';
+      gPassword.value = '';
+      gGoogleOnly.checked = false;
+      gPermPortal.checked = Boolean(row.can_access_portal);
+      gPermBi.checked = Boolean(row.can_access_bi);
+      gPermWms.checked = Boolean(row.can_access_wms);
+      gIsActive.checked = Boolean(row.is_active);
+      gRemark.value = row.remark || '';
+      syncPartnerFieldsVisibility();
+      syncGoogleOnlyPasswordState();
+      gUserName.focus();
+      window.scrollTo({ top: adminConsole.offsetTop - 20, behavior: 'smooth' });
+      return;
+    }
+
+    if (action === 'toggle') {
+      const nextActive = btn.dataset.active !== '1';
+      const res = await fetch('/api/admin/global-users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ action: 'toggle_active', userId: uid, isActive: nextActive }),
+      });
+      const data = await res.json();
+      if (res.ok && data.ok) {
+        adminData.globalUsers = data.globalUsers;
+        adminData.auditLogs = data.auditLogs;
+        renderAllAdminPanels();
+        showAdminNotice(`계정(${uid}) 상태가 ${nextActive ? '활성' : '중지'}으로 변경되었습니다.`);
+      }
+      return;
+    }
+
+    if (action === 'reset-mfa') {
+      if (!window.confirm(`계정 [${uid}]의 2차 인증(OTP)을 초기화하시겠습니까?`)) return;
+      const res = await fetch('/api/admin/reset-mfa', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ userId: uid, accountType: row.account_type }),
+      });
+      const data = await res.json();
+      if (res.ok && data.ok) {
+        adminData.globalUsers = data.globalUsers;
+        adminData.auditLogs = data.auditLogs;
+        renderAllAdminPanels();
+        showAdminNotice(`계정(${uid})의 OTP가 초기화되었습니다.`);
+      }
+      return;
+    }
+
+    if (action === 'delete') {
+      if (!window.confirm(`글로벌 계정 [${uid}]을(를) 영구 삭제하시겠습니까?`)) return;
+      const res = await fetch('/api/admin/global-users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ action: 'delete', userId: uid }),
+      });
+      const data = await res.json();
+      if (res.ok && data.ok) {
+        adminData.globalUsers = data.globalUsers;
+        adminData.auditLogs = data.auditLogs;
+        renderAllAdminPanels();
+        showAdminNotice(`계정(${uid})이 삭제되었습니다.`);
+      }
+    }
+  });
+}
+
+if (auditLogsTbody) {
+  auditLogsTbody.addEventListener('click', (event) => {
+    const btn = event.target.closest('[data-audit-approve]');
+    if (!btn) return;
+    const mode = btn.dataset.auditApprove;
+    const email = btn.dataset.email || '';
+    if (mode === 'erp') {
+      switchAdminTab('erp');
+      resetErpForm();
+      erpLinkEmail.value = email;
+      erpLinkId.focus();
+      showAdminNotice(`차단된 Google 이메일(${email})을 입력란에 채웠습니다. 연결할 ERP 계정 ID를 입력 후 저장하세요.`);
+    } else {
+      switchAdminTab('global');
+      resetGlobalUserForm();
+      gUserId.value = email;
+      gGoogleOnly.checked = true;
+      syncGoogleOnlyPasswordState();
+      gUserName.focus();
+      showAdminNotice(`차단된 Google 이메일(${email})을 Google 전용 글로벌 계정 폼에 채웠습니다. 이름과 권한을 확인 후 저장하세요.`);
+    }
+  });
+}
 
 logoutBtn.addEventListener('click', async () => {
   try {

@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -44,9 +44,12 @@ const mimeTypes = {
 const PORT = Number(process.env.PORT || 4173);
 const HOST = process.env.HOST || '0.0.0.0';
 const SESSION_COOKIE = 'duksan_global_session';
+const GOOGLE_OAUTH_COOKIE = 'duksan_google_oauth';
+const OAUTH_MFA_COOKIE = 'duksan_oauth_mfa';
 const SESSION_TTL_SECONDS = 60 * 60 * 8; // 임직원 8시간
 const PARTNER_SESSION_TTL_SECONDS = 60 * 60 * 2; // 해외 바이어 단기 세션 (2시간)
 const MFA_CHALLENGE_TTL_MS = 5 * 60 * 1000; // MFA 입력 유효시간 5분
+const GOOGLE_OAUTH_TTL_SECONDS = 300; // OAuth 인가 플로우 유효시간 5분
 const SSO_ISSUER = (process.env.SSO_ISSUER || 'https://global.duksan.kr').trim();
 
 // IP + userId 복합 브루트포스 방어 (계정 잠금 DoS 방지) 및 IP 단위 레이트리밋
@@ -184,7 +187,7 @@ function getErpModeInfo() {
 
 function getConfiguredUrls() {
   return {
-    portal: (process.env.PORTAL_URL || 'http://127.0.0.1:3000').trim(),
+    portal: (process.env.PORTAL_URL || 'http://192.168.200.65:3000/').trim(),
     bi: (process.env.BI_URL || 'http://192.168.200.65:3000').trim(),
     wms: (process.env.WMS_URL || 'http://220.88.54.66:28080/').trim(),
   };
@@ -381,34 +384,104 @@ async function authenticateErpAccount(userId, password) {
 
 async function loadErpPermissionsDirect(pool, userId) {
   const cleanId = String(userId || '').trim();
-  const isSuperAdmin = cleanId.toLowerCase() === 'admin';
 
+  // 0) ERP _TCAUser 기본 성명·사번코드 조회 (Google OAuth 연동 로그인 시 실명 자동 매핑)
+  let erpUserName = null;
+  let erpEmpSeq = 0;
+  try {
+    const uRes = await pool
+      .request()
+      .input('userId', sql.NVarChar(100), cleanId)
+      .query(`
+        IF OBJECT_ID(N'dbo._TCAUser', N'U') IS NOT NULL
+        BEGIN
+          SELECT TOP 1 [UserId], [UserName], [EmpSeq]
+          FROM dbo._TCAUser
+          WHERE [UserId] = @userId;
+        END
+      `);
+    const uRow = uRes.recordset?.[0];
+    if (uRow) {
+      erpUserName = uRow.UserName ? String(uRow.UserName).trim() : null;
+      erpEmpSeq = Number(uRow.EmpSeq || 0);
+    }
+  } catch {
+    // _TCAUser 직접 SELECT 권한이 없는 경우 생략
+  }
+
+  // 1) DUKSAN-Portal의 IT팀(GRP_IT) / 시스템운영(GRP_SYSTEM) 그룹 소속 여부 확인
+  let isErpAdminGroup = false;
+  try {
+    const grpRes = await pool
+      .request()
+      .input('userId', sql.NVarChar(100), cleanId)
+      .query(`
+        IF OBJECT_ID(N'dbo.DuksanPortal_UserGroupAssignment', N'U') IS NOT NULL
+           AND OBJECT_ID(N'dbo.DuksanPortal_PermissionGroup', N'U') IS NOT NULL
+        BEGIN
+          SELECT TOP 1 pg.code AS groupCode
+          FROM dbo.DuksanPortal_UserGroupAssignment uga
+          INNER JOIN dbo.DuksanPortal_PermissionGroup pg ON pg.id = uga.groupId
+          WHERE uga.userId = @userId AND pg.code IN (N'GRP_IT', N'GRP_SYSTEM');
+        END
+        ELSE IF OBJECT_ID(N'dbo.DuksanBI_UserGroupAssignment', N'U') IS NOT NULL
+           AND OBJECT_ID(N'dbo.DuksanBI_PermissionGroup', N'U') IS NOT NULL
+        BEGIN
+          SELECT TOP 1 pg.code AS groupCode
+          FROM dbo.DuksanBI_UserGroupAssignment uga
+          INNER JOIN dbo.DuksanBI_PermissionGroup pg ON pg.id = uga.groupId
+          WHERE uga.userId = @userId AND pg.code IN (N'GRP_IT', N'GRP_SYSTEM');
+        END
+      `);
+    isErpAdminGroup = Boolean(grpRes.recordset?.length > 0);
+  } catch {
+    // 그룹 테이블 접근 권한이 없는 최소권한 DB 계정인 경우 무시
+  }
+
+  // 2) DuksanPortal_GlobalServiceAccess 우선 조회 후 DuksanBI_GlobalServiceAccess 폴백
   const res = await pool
     .request()
     .input('userId', sql.NVarChar(100), cleanId)
     .query(`
-      SELECT TOP 1 [userId], [canAccessPortal], [canAccessBi], [canAccessWms], [remark], [updatedAt]
-      FROM dbo.DuksanBI_GlobalServiceAccess
-      WHERE [userId] = @userId
+      IF OBJECT_ID(N'dbo.DuksanPortal_GlobalServiceAccess', N'U') IS NOT NULL
+      BEGIN
+        SELECT TOP 1 [userId], [canAccessPortal], [canAccessBi], [canAccessWms], [remark], [updatedAt]
+        FROM dbo.DuksanPortal_GlobalServiceAccess
+        WHERE [userId] = @userId;
+      END
+      IF @@ROWCOUNT = 0 AND OBJECT_ID(N'dbo.DuksanBI_GlobalServiceAccess', N'U') IS NOT NULL
+      BEGIN
+        SELECT TOP 1 [userId], [canAccessPortal], [canAccessBi], [canAccessWms], [remark], [updatedAt]
+        FROM dbo.DuksanBI_GlobalServiceAccess
+        WHERE [userId] = @userId;
+      END
     `);
 
-  if (res.recordset.length > 0) {
-    const row = res.recordset[0];
+  const rows = (res.recordsets || []).find((rs) => rs && rs.length > 0) || res.recordset || [];
+  if (rows.length > 0) {
+    const row = rows[0];
     return {
       portal: Boolean(row.canAccessPortal),
       bi: Boolean(row.canAccessBi),
       wms: Boolean(row.canAccessWms),
       configured: true,
+      isErpAdminGroup,
+      erpUserName,
+      erpEmpSeq,
       remark: row.remark || null,
       updatedAt: row.updatedAt ? new Date(row.updatedAt).toISOString() : null,
     };
   }
 
+  const isPrivilegedDefault = isErpAdminGroup || isConfiguredAdminId(cleanId);
   return {
     portal: true,
-    bi: isSuperAdmin,
-    wms: isSuperAdmin,
+    bi: isPrivilegedDefault,
+    wms: isPrivilegedDefault,
     configured: false,
+    isErpAdminGroup,
+    erpUserName,
+    erpEmpSeq,
     remark: null,
     updatedAt: null,
   };
@@ -553,18 +626,117 @@ function isHttpsReq(req) {
   return proto === 'https';
 }
 
-function buildSessionCookieHeader(req, token, maxAge) {
+function buildCookieHeader(req, name, value, maxAge, includeDomain = false) {
   const parts = [
-    `${SESSION_COOKIE}=${encodeURIComponent(token)}`,
+    `${name}=${encodeURIComponent(value)}`,
     'Path=/',
     'HttpOnly',
     'SameSite=Lax',
     `Max-Age=${maxAge}`,
   ];
   const cookieDomain = (process.env.COOKIE_DOMAIN || '').trim();
-  if (cookieDomain) parts.push(`Domain=${cookieDomain}`);
+  if (includeDomain && cookieDomain) parts.push(`Domain=${cookieDomain}`);
   if (isHttpsReq(req)) parts.push('Secure');
   return parts.join('; ');
+}
+
+function buildSessionCookieHeader(req, token, maxAge) {
+  return buildCookieHeader(req, SESSION_COOKIE, token, maxAge, true);
+}
+
+function sendRedirect(res, location, setCookies = []) {
+  const headers = {
+    Location: location,
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+  };
+  if (setCookies.length > 0) {
+    headers['Set-Cookie'] = setCookies;
+  }
+  res.writeHead(302, headers);
+  res.end();
+}
+
+function isPlaceholderEnv(val) {
+  if (!val) return true;
+  return /^<.*>$|^YOUR_|^CHANGE_THIS|발급받은-/i.test(val);
+}
+
+function isConfiguredAdminId(userId) {
+  const cleanId = String(userId || '').trim().toLowerCase();
+  if (!cleanId) return false;
+  const configured = String(process.env.ADMIN_USER_IDS || '')
+    .split(',')
+    .map((id) => id.trim().toLowerCase())
+    .filter(Boolean);
+  return configured.includes(cleanId);
+}
+
+function isAdminSessionUser(user, permissions = null) {
+  if (!user || !user.userId) return false;
+  const cleanId = String(user.userId).trim().toLowerCase();
+
+  // 1) .env의 ADMIN_USER_IDS에 명시된 사번/계정 (예: ADMIN_USER_IDS="000303,000368")
+  if (isConfiguredAdminId(cleanId)) {
+    if (!cleanId.includes('@') && user.accountType !== 'ERP') return false;
+    return true;
+  }
+
+  // 2) 본사 ERP 계정인 경우: SQLite 관리자 지정 여부 또는 DUKSAN-Portal의 GRP_IT / GRP_SYSTEM 소속 여부
+  if (user.accountType === 'ERP') {
+    const erpProf = globalStore.getErpSecurityProfile(user.userId);
+    if (erpProf?.is_admin) return true;
+    if (permissions?.isErpAdminGroup || user.isErpAdminGroup) return true;
+  }
+
+  return false;
+}
+
+async function requireAdminSession(req, res) {
+  const cookies = parseCookies(req);
+  const session = verifySessionToken(cookies[SESSION_COOKIE]);
+  if (!session) {
+    sendJson(res, 401, { ok: false, errorCode: 'UNAUTHENTICATED', error: '로그인이 필요합니다.' });
+    return null;
+  }
+  if (isAdminSessionUser(session.user)) {
+    return session;
+  }
+  if (session.user.accountType === 'ERP') {
+    try {
+      const perms = await loadLivePermissionsForUser(session.user);
+      if (isAdminSessionUser(session.user, perms)) {
+        return session;
+      }
+    } catch {
+      // DB 오류 시 false 처리
+    }
+  }
+  sendJson(res, 403, {
+    ok: false,
+    errorCode: 'ADMIN_FORBIDDEN',
+    error: '관리자 권한이 필요합니다. (IT/시스템 관리 그룹 또는 .env ADMIN_USER_IDS 등록 필요)',
+  });
+  return null;
+}
+
+function isValidEmailFormat(email) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || '').trim());
+}
+
+function getGoogleOAuthConfig(req) {
+  const clientId = (process.env.GOOGLE_CLIENT_ID || '').trim();
+  const clientSecret = (process.env.GOOGLE_CLIENT_SECRET || '').trim();
+  const configuredRedirect = (process.env.GOOGLE_REDIRECT_URI || '').trim();
+  const proto = isHttpsReq(req) ? 'https' : 'http';
+  const host = req.headers.host || `localhost:${PORT}`;
+  const redirectUri = configuredRedirect || `${proto}://${host}/api/auth/google/callback`;
+  const enabled =
+    !isPlaceholderEnv(clientId) &&
+    !isPlaceholderEnv(clientSecret) &&
+    clientId.length > 10 &&
+    clientSecret.length > 8;
+  return { enabled, clientId, clientSecret, redirectUri };
 }
 
 createServer(async (req, res) => {
@@ -620,9 +792,16 @@ createServer(async (req, res) => {
     const cookies = parseCookies(req);
     const session = verifySessionToken(cookies[SESSION_COOKIE]);
     const erpMeta = getErpModeInfo();
+    const googleCfg = getGoogleOAuthConfig(req);
     if (!session) {
+      const pendingOauthMfa = cookies[OAUTH_MFA_COOKIE]
+        ? verifyMfaChallengeToken(cookies[OAUTH_MFA_COOKIE])
+        : null;
       return sendJson(res, 200, {
         authenticated: false,
+        googleAuthEnabled: googleCfg.enabled,
+        mfaRequired: Boolean(pendingOauthMfa),
+        mfaToken: pendingOauthMfa ? cookies[OAUTH_MFA_COOKIE] : null,
         dbName: erpMeta.dbName,
         isDevDb: erpMeta.isDev,
         serverTimeUtc: new Date().toISOString(),
@@ -634,6 +813,8 @@ createServer(async (req, res) => {
       const services = buildAuthorizedServices(permissions);
       return sendJson(res, 200, {
         authenticated: true,
+        isAdmin: isAdminSessionUser(session.user, permissions),
+        googleAuthEnabled: googleCfg.enabled,
         user: session.user,
         permissions,
         services,
@@ -649,6 +830,266 @@ createServer(async (req, res) => {
         errorCode: 'PERM_QUERY_ERROR',
         error: '권한 조회 중 오류가 발생했습니다.',
       });
+    }
+  }
+
+  // --- 3-B. API: 표준 Google OAuth 2.0 + PKCE 로그인 시작 (외부 JS SDK 0개 — 중국 GFW 영향 없음) ---
+  if (pathname === '/api/auth/google' && req.method === 'GET') {
+    const clientIp = getClientIp(req);
+    if (checkIpBurstBlocked(clientIp)) {
+      return sendRedirect(res, '/?oauth_error=RATE_LIMITED');
+    }
+
+    const cfg = getGoogleOAuthConfig(req);
+    if (!cfg.enabled) {
+      return sendRedirect(res, '/?oauth_error=GOOGLE_NOT_CONFIGURED');
+    }
+
+    // 로컬 테스트 시 127.0.0.1 <-> localhost 쿠키 도메인 불일치(state mismatch) 자동 보정
+    try {
+      const redirectTarget = new URL(cfg.redirectUri);
+      const reqHost = String(req.headers.host || '').toLowerCase();
+      const targetHost = redirectTarget.host.toLowerCase();
+      const isLoopbackPair =
+        (reqHost.startsWith('127.0.0.1:') && targetHost.startsWith('localhost:')) ||
+        (reqHost.startsWith('localhost:') && targetHost.startsWith('127.0.0.1:'));
+      if (isLoopbackPair && reqHost.split(':')[1] === targetHost.split(':')[1]) {
+        return sendRedirect(res, `${redirectTarget.protocol}//${redirectTarget.host}/api/auth/google`);
+      }
+    } catch {
+      // redirectUri 파싱 실패 시 기본 진행
+    }
+
+    const state = randomBytes(24).toString('base64url');
+    const codeVerifier = randomBytes(32).toString('base64url');
+    const codeChallenge = createHash('sha256').update(codeVerifier).digest('base64url');
+
+    const oauthCookieToken = createSignedPayload({
+      type: 'google_oauth',
+      state,
+      codeVerifier,
+      redirectUri: cfg.redirectUri,
+      expiresAt: Date.now() + GOOGLE_OAUTH_TTL_SECONDS * 1000,
+    });
+
+    const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+    authUrl.searchParams.set('client_id', cfg.clientId);
+    authUrl.searchParams.set('redirect_uri', cfg.redirectUri);
+    authUrl.searchParams.set('response_type', 'code');
+    authUrl.searchParams.set('scope', 'openid email profile');
+    authUrl.searchParams.set('state', state);
+    authUrl.searchParams.set('code_challenge', codeChallenge);
+    authUrl.searchParams.set('code_challenge_method', 'S256');
+    authUrl.searchParams.set('prompt', 'select_account');
+
+    return sendRedirect(res, authUrl.toString(), [
+      buildCookieHeader(req, GOOGLE_OAUTH_COOKIE, oauthCookieToken, GOOGLE_OAUTH_TTL_SECONDS),
+    ]);
+  }
+
+  // --- 3-C. API: 표준 Google OAuth 2.0 콜백 검증 및 사전 등록 계정 세션 발급 ---
+  if (pathname === '/api/auth/google/callback' && req.method === 'GET') {
+    const clientIp = getClientIp(req);
+    const clientCountry = getClientCountry(req);
+    const clearOauthCookie = buildCookieHeader(req, GOOGLE_OAUTH_COOKIE, '', 0);
+
+    const oauthErr = urlObj.searchParams.get('error');
+    if (oauthErr) {
+      const code = oauthErr === 'access_denied' ? 'GOOGLE_CANCELLED' : 'GOOGLE_OAUTH_FAILED';
+      return sendRedirect(res, `/?oauth_error=${code}`, [clearOauthCookie]);
+    }
+
+    const code = String(urlObj.searchParams.get('code') || '').trim();
+    const state = String(urlObj.searchParams.get('state') || '').trim();
+    const cookies = parseCookies(req);
+    const savedOauth = verifySignedPayload(cookies[GOOGLE_OAUTH_COOKIE]);
+
+    if (
+      !code ||
+      !state ||
+      !savedOauth ||
+      savedOauth.type !== 'google_oauth' ||
+      savedOauth.state !== state
+    ) {
+      return sendRedirect(res, '/?oauth_error=GOOGLE_STATE_MISMATCH', [clearOauthCookie]);
+    }
+
+    const cfg = getGoogleOAuthConfig(req);
+    if (!cfg.enabled) {
+      return sendRedirect(res, '/?oauth_error=GOOGLE_NOT_CONFIGURED', [clearOauthCookie]);
+    }
+
+    try {
+      // 1) Authorization Code + PKCE -> Access Token 교환
+      const tokenController = new AbortController();
+      const tokenTimer = setTimeout(() => tokenController.abort(), 8000);
+      let tokenData;
+      try {
+        const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({
+            code,
+            client_id: cfg.clientId,
+            client_secret: cfg.clientSecret,
+            redirect_uri: savedOauth.redirectUri || cfg.redirectUri,
+            grant_type: 'authorization_code',
+            code_verifier: savedOauth.codeVerifier,
+          }).toString(),
+          signal: tokenController.signal,
+        });
+        tokenData = await tokenRes.json();
+        if (!tokenRes.ok || !tokenData?.access_token) {
+          throw new Error(tokenData?.error_description || tokenData?.error || 'Token exchange failed');
+        }
+      } finally {
+        clearTimeout(tokenTimer);
+      }
+
+      // 2) OIDC UserInfo 엔드포인트로 검증된 Google 이메일 조회
+      const infoController = new AbortController();
+      const infoTimer = setTimeout(() => infoController.abort(), 8000);
+      let userInfo;
+      try {
+        const infoRes = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
+          headers: { Authorization: `Bearer ${tokenData.access_token}` },
+          signal: infoController.signal,
+        });
+        userInfo = await infoRes.json();
+        if (!infoRes.ok || !userInfo?.email) {
+          throw new Error('Failed to fetch Google userinfo');
+        }
+      } finally {
+        clearTimeout(infoTimer);
+      }
+
+      if (userInfo.email_verified !== true) {
+        globalStore.recordAudit({
+          eventType: 'GOOGLE_LOGIN_FAIL',
+          userId: String(userInfo.email || ''),
+          accountType: 'GOOGLE',
+          clientIp,
+          countryCode: clientCountry,
+          detail: 'Email not verified by Google',
+        });
+        return sendRedirect(res, '/?oauth_error=GOOGLE_EMAIL_UNVERIFIED', [clearOauthCookie]);
+      }
+
+      const verifiedEmail = String(userInfo.email).trim().toLowerCase();
+      let authUser = null;
+      let allowedCountries = '*';
+      let mfaEnabled = false;
+      let totpSecret = null;
+
+      // 3-A) 글로벌 계정(GLOBAL_STAFF / PARTNER) 이메일 또는 google_email 매칭 확인
+      const globalAccount = globalStore.findGlobalUserByGoogleEmail(verifiedEmail);
+      if (globalAccount) {
+        authUser = {
+          userId: globalAccount.user_id,
+          userName: globalAccount.user_name || userInfo.name || globalAccount.user_id,
+          email: verifiedEmail,
+          empSeq: 0,
+          accountType: globalAccount.account_type,
+          countryCode: globalAccount.country_code,
+          partnerCustSeq: globalAccount.partner_cust_seq || null,
+          partnerName: globalAccount.partner_name || null,
+        };
+        allowedCountries = globalAccount.allowed_countries || '*';
+        mfaEnabled = Boolean(globalAccount.mfa_enabled);
+        totpSecret = globalAccount.totp_secret;
+      } else {
+        // 3-B) 본사 ERP 보안 프로필에 사전 연동된 Google 이메일 확인
+        const erpProfile = globalStore.findErpProfileByGoogleEmail(verifiedEmail);
+        if (erpProfile) {
+          authUser = {
+            userId: erpProfile.user_id,
+            userName: erpProfile.user_name || userInfo.name || erpProfile.user_id,
+            email: verifiedEmail,
+            empSeq: Number(erpProfile.emp_seq || 0),
+            accountType: 'ERP',
+            countryCode: 'KR',
+            partnerCustSeq: null,
+            partnerName: null,
+          };
+          // ERP DB/커넥터 연결 및 권한·실명 유효성 확인
+          const erpPerms = await loadLivePermissionsForUser(authUser);
+          if (!erpProfile.user_name && erpPerms.erpUserName) {
+            authUser.userName = erpPerms.erpUserName;
+          }
+          if (!authUser.empSeq && erpPerms.erpEmpSeq) {
+            authUser.empSeq = erpPerms.erpEmpSeq;
+          }
+          allowedCountries = erpProfile.allowed_countries || '*';
+          mfaEnabled = Boolean(erpProfile.mfa_enabled);
+          totpSecret = erpProfile.totp_secret;
+        }
+      }
+
+      if (!authUser) {
+        globalStore.recordAudit({
+          eventType: 'GOOGLE_LOGIN_DENIED',
+          userId: verifiedEmail,
+          accountType: 'GOOGLE',
+          clientIp,
+          countryCode: clientCountry,
+          detail: 'Unregistered Google email',
+        });
+        return sendRedirect(
+          res,
+          `/?oauth_error=GOOGLE_ACCOUNT_NOT_REGISTERED&email=${encodeURIComponent(verifiedEmail)}`,
+          [clearOauthCookie]
+        );
+      }
+
+      // 4) 국가별 접속 허용 정책 검증
+      if (!isCountryAllowed(allowedCountries, clientCountry)) {
+        globalStore.recordAudit({
+          eventType: 'COUNTRY_BLOCKED',
+          userId: authUser.userId,
+          accountType: authUser.accountType,
+          clientIp,
+          countryCode: clientCountry,
+          detail: `Google OAuth (${verifiedEmail}), Allowed=${allowedCountries}`,
+        });
+        return sendRedirect(res, '/?oauth_error=COUNTRY_NOT_ALLOWED', [clearOauthCookie]);
+      }
+
+      // 5) TOTP 2차 인증(MFA) 활성화 계정이면 OTP 입력 단계로 연결
+      if (mfaEnabled && totpSecret) {
+        const mfaToken = createMfaChallengeToken(authUser);
+        globalStore.recordAudit({
+          eventType: 'MFA_REQUIRED',
+          userId: authUser.userId,
+          accountType: authUser.accountType,
+          clientIp,
+          countryCode: clientCountry,
+          detail: `Google OAuth (${verifiedEmail})`,
+        });
+        return sendRedirect(res, '/', [
+          clearOauthCookie,
+          buildCookieHeader(req, OAUTH_MFA_COOKIE, mfaToken, GOOGLE_OAUTH_TTL_SECONDS),
+        ]);
+      }
+
+      // 6) 통합 세션 쿠키 발급 완료
+      const { token, ttl } = createSessionToken(authUser);
+      globalStore.recordAudit({
+        eventType: 'GOOGLE_LOGIN_OK',
+        userId: authUser.userId,
+        accountType: authUser.accountType,
+        clientIp,
+        countryCode: clientCountry,
+        detail: verifiedEmail,
+      });
+
+      return sendRedirect(res, '/', [
+        clearOauthCookie,
+        buildCookieHeader(req, OAUTH_MFA_COOKIE, '', 0),
+        buildSessionCookieHeader(req, token, ttl),
+      ]);
+    } catch (err) {
+      console.error('[/api/auth/google/callback] Error:', err?.message || err);
+      return sendRedirect(res, '/?oauth_error=GOOGLE_OAUTH_FAILED', [clearOauthCookie]);
     }
   }
 
@@ -817,6 +1258,8 @@ createServer(async (req, res) => {
         {
           ok: true,
           mfaRequired: false,
+          isAdmin: isAdminSessionUser(authUser, permissions),
+          googleAuthEnabled: getGoogleOAuthConfig(req).enabled,
           user: authUser,
           permissions,
           services,
@@ -907,6 +1350,8 @@ createServer(async (req, res) => {
       200,
       {
         ok: true,
+        isAdmin: isAdminSessionUser(authUser, permissions),
+        googleAuthEnabled: getGoogleOAuthConfig(req).enabled,
         user: authUser,
         permissions,
         services,
@@ -915,7 +1360,12 @@ createServer(async (req, res) => {
         isDevDb: erpMeta.isDev,
         serverTimeUtc: new Date().toISOString(),
       },
-      { 'Set-Cookie': buildSessionCookieHeader(req, token, ttl) }
+      {
+        'Set-Cookie': [
+          buildCookieHeader(req, OAUTH_MFA_COOKIE, '', 0),
+          buildSessionCookieHeader(req, token, ttl),
+        ],
+      }
     );
   }
 
@@ -1004,6 +1454,7 @@ createServer(async (req, res) => {
     }
 
     const urls = getConfiguredUrls();
+    const erpMeta = getErpModeInfo();
     const baseTarget = new URL(urls[serviceKey]);
     const sso = issueSsoTicket({
       dataDir,
@@ -1011,8 +1462,9 @@ createServer(async (req, res) => {
       audience: serviceKey,
       user: session.user,
       permissions,
+      dbName: erpMeta.dbName,
       lang,
-      ttlSeconds: 45,
+      ttlSeconds: 60,
     });
 
     const ssoCallbackPath = process.env[`${serviceKey.toUpperCase()}_SSO_PATH`];
@@ -1059,13 +1511,242 @@ createServer(async (req, res) => {
     return sendJson(res, 200, { ok: true, claims: result.claims });
   }
 
-  // --- 8. API: 로그아웃 ---
+  // --- 8. API: 관리자 전용 통합 계정 · Google 이메일 연동 · 감사 로그 콘솔 ---
+  if (pathname === '/api/admin/overview' && req.method === 'GET') {
+    const adminSession = await requireAdminSession(req, res);
+    if (!adminSession) return;
+    const googleCfg = getGoogleOAuthConfig(req);
+    return sendJson(res, 200, {
+      ok: true,
+      googleOAuth: {
+        enabled: googleCfg.enabled,
+        redirectUri: googleCfg.redirectUri,
+      },
+      erpProfiles: globalStore.listErpSecurityProfiles(),
+      globalUsers: globalStore.listGlobalUsers(),
+      auditLogs: globalStore.listRecentAuditLogs(80),
+    });
+  }
+
+  if (pathname === '/api/admin/erp-google' && req.method === 'POST') {
+    const adminSession = await requireAdminSession(req, res);
+    if (!adminSession) return;
+
+    let body;
+    try {
+      body = await readJsonBody(req);
+    } catch {
+      return sendJson(res, 400, { ok: false, errorCode: 'INVALID_REQUEST', error: '잘못된 요청 형식입니다.' });
+    }
+
+    const action = body.action === 'unlink' ? 'unlink' : 'link';
+    const userId = String(body.userId || '').trim();
+    const googleEmail = String(body.googleEmail || '').trim().toLowerCase();
+
+    if (!userId) {
+      return sendJson(res, 400, { ok: false, errorCode: 'EMPTY_USER_ID', error: '본사 ERP 사번(ID)을 입력해 주세요.' });
+    }
+    if (action === 'link' && googleEmail && !isValidEmailFormat(googleEmail)) {
+      return sendJson(res, 400, {
+        ok: false,
+        errorCode: 'INVALID_EMAIL',
+        error: '유효한 Google 이메일 주소를 입력해 주세요.',
+      });
+    }
+
+    try {
+      globalStore.linkErpGoogleEmail({
+        userId,
+        googleEmail: action === 'unlink' ? null : googleEmail || null,
+        userName: body.userName ? String(body.userName).trim() : undefined,
+        empSeq:
+          body.empSeq !== undefined && body.empSeq !== '' && body.empSeq !== null
+            ? Number(body.empSeq)
+            : undefined,
+        allowedCountries: body.allowedCountries ? String(body.allowedCountries).trim() : undefined,
+        isAdmin: body.isAdmin !== undefined ? Boolean(body.isAdmin) : undefined,
+      });
+
+      globalStore.recordAudit({
+        eventType: action === 'unlink' ? 'ADMIN_ERP_GOOGLE_UNLINK' : 'ADMIN_ERP_PROFILE_SAVE',
+        userId,
+        accountType: 'ERP',
+        clientIp: getClientIp(req),
+        countryCode: getClientCountry(req),
+        detail:
+          action === 'unlink'
+            ? `by=${adminSession.user.userId}`
+            : `email=${googleEmail || '-'}, isAdmin=${body.isAdmin ? 1 : 0}, by=${adminSession.user.userId}`,
+      });
+
+      return sendJson(res, 200, {
+        ok: true,
+        erpProfiles: globalStore.listErpSecurityProfiles(),
+        auditLogs: globalStore.listRecentAuditLogs(80),
+      });
+    } catch (err) {
+      return sendJson(res, 400, {
+        ok: false,
+        errorCode: err?.code || 'ADMIN_SAVE_ERROR',
+        error: err?.message || 'ERP 프로필 저장 중 오류가 발생했습니다.',
+      });
+    }
+  }
+
+  if (pathname === '/api/admin/global-users' && req.method === 'POST') {
+    const adminSession = await requireAdminSession(req, res);
+    if (!adminSession) return;
+
+    let body;
+    try {
+      body = await readJsonBody(req);
+    } catch {
+      return sendJson(res, 400, { ok: false, errorCode: 'INVALID_REQUEST', error: '잘못된 요청 형식입니다.' });
+    }
+
+    const action = String(body.action || 'upsert');
+    const userId = String(body.userId || '').trim();
+    if (!userId) {
+      return sendJson(res, 400, { ok: false, errorCode: 'EMPTY_USER_ID', error: '계정 ID를 입력해 주세요.' });
+    }
+
+    try {
+      if (action === 'toggle_active') {
+        const nextActive = Boolean(body.isActive);
+        globalStore.setGlobalUserActive(userId, nextActive);
+        globalStore.recordAudit({
+          eventType: 'ADMIN_GLOBAL_USER_STATUS',
+          userId,
+          accountType: 'GLOBAL',
+          clientIp: getClientIp(req),
+          countryCode: getClientCountry(req),
+          detail: `isActive=${nextActive ? 1 : 0}, by=${adminSession.user.userId}`,
+        });
+      } else if (action === 'delete') {
+        globalStore.deleteGlobalUser(userId);
+        globalStore.recordAudit({
+          eventType: 'ADMIN_GLOBAL_USER_DELETE',
+          userId,
+          accountType: 'GLOBAL',
+          clientIp: getClientIp(req),
+          countryCode: getClientCountry(req),
+          detail: `by=${adminSession.user.userId}`,
+        });
+      } else {
+        const googleEmailRaw = String(body.googleEmail || '').trim().toLowerCase();
+        if (googleEmailRaw && !isValidEmailFormat(googleEmailRaw)) {
+          return sendJson(res, 400, {
+            ok: false,
+            errorCode: 'INVALID_EMAIL',
+            error: '별도 Google 이메일 형식이 올바르지 않습니다.',
+          });
+        }
+        const googleOnly = Boolean(body.googleOnly);
+        if (googleOnly && !isValidEmailFormat(userId) && !isValidEmailFormat(googleEmailRaw)) {
+          return sendJson(res, 400, {
+            ok: false,
+            errorCode: 'GOOGLE_EMAIL_REQUIRED',
+            error: 'Google 전용 계정은 로그인 ID가 이메일이거나 연동 Google 이메일을 입력해야 합니다.',
+          });
+        }
+
+        globalStore.upsertGlobalUser({
+          userId,
+          password: body.password ? String(body.password) : undefined,
+          googleEmail: googleEmailRaw || null,
+          googleOnly,
+          userName: body.userName ? String(body.userName).trim() : userId,
+          accountType: body.accountType === 'PARTNER' ? 'PARTNER' : 'GLOBAL_STAFF',
+          countryCode: body.countryCode ? String(body.countryCode).trim().toUpperCase() : 'GLOBAL',
+          partnerCustSeq:
+            body.accountType === 'PARTNER' && body.partnerCustSeq ? Number(body.partnerCustSeq) : null,
+          partnerName:
+            body.accountType === 'PARTNER' && body.partnerName ? String(body.partnerName).trim() : null,
+          canAccessPortal: body.canAccessPortal !== undefined ? Boolean(body.canAccessPortal) : true,
+          canAccessBi: Boolean(body.canAccessBi),
+          canAccessWms: Boolean(body.canAccessWms),
+          allowedCountries: body.allowedCountries ? String(body.allowedCountries).trim().toUpperCase() : '*',
+          isActive: body.isActive !== undefined ? Boolean(body.isActive) : true,
+          remark: body.remark ? String(body.remark).trim() : null,
+        });
+
+        globalStore.recordAudit({
+          eventType: 'ADMIN_GLOBAL_USER_UPSERT',
+          userId,
+          accountType: body.accountType === 'PARTNER' ? 'PARTNER' : 'GLOBAL_STAFF',
+          clientIp: getClientIp(req),
+          countryCode: getClientCountry(req),
+          detail: `by=${adminSession.user.userId}`,
+        });
+      }
+
+      return sendJson(res, 200, {
+        ok: true,
+        globalUsers: globalStore.listGlobalUsers(),
+        auditLogs: globalStore.listRecentAuditLogs(80),
+      });
+    } catch (err) {
+      return sendJson(res, 400, {
+        ok: false,
+        errorCode: err?.code || 'ADMIN_SAVE_ERROR',
+        error: err?.message || '글로벌 계정 저장 중 오류가 발생했습니다.',
+      });
+    }
+  }
+
+  if (pathname === '/api/admin/reset-mfa' && req.method === 'POST') {
+    const adminSession = await requireAdminSession(req, res);
+    if (!adminSession) return;
+
+    let body;
+    try {
+      body = await readJsonBody(req);
+    } catch {
+      return sendJson(res, 400, { ok: false, errorCode: 'INVALID_REQUEST', error: '잘못된 요청입니다.' });
+    }
+
+    const userId = String(body.userId || '').trim();
+    const accountType = body.accountType === 'ERP' ? 'ERP' : 'GLOBAL_STAFF';
+    if (!userId) {
+      return sendJson(res, 400, { ok: false, error: '계정 ID가 필요합니다.' });
+    }
+
+    globalStore.saveUserTotp({
+      userId,
+      accountType,
+      totpSecret: null,
+      mfaEnabled: false,
+    });
+    globalStore.recordAudit({
+      eventType: 'ADMIN_MFA_RESET',
+      userId,
+      accountType,
+      clientIp: getClientIp(req),
+      countryCode: getClientCountry(req),
+      detail: `by=${adminSession.user.userId}`,
+    });
+
+    return sendJson(res, 200, {
+      ok: true,
+      erpProfiles: globalStore.listErpSecurityProfiles(),
+      globalUsers: globalStore.listGlobalUsers(),
+      auditLogs: globalStore.listRecentAuditLogs(80),
+    });
+  }
+
+  // --- 9. API: 로그아웃 ---
   if (pathname === '/api/auth/logout' && req.method === 'POST') {
     return sendJson(
       res,
       200,
       { ok: true },
-      { 'Set-Cookie': buildSessionCookieHeader(req, '', 0) }
+      {
+        'Set-Cookie': [
+          buildCookieHeader(req, OAUTH_MFA_COOKIE, '', 0),
+          buildCookieHeader(req, GOOGLE_OAUTH_COOKIE, '', 0),
+          buildSessionCookieHeader(req, '', 0),
+        ],
+      }
     );
   }
 
