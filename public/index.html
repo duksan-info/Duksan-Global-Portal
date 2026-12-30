@@ -80,7 +80,7 @@
         <form id="login-form" class="login-form" autocomplete="on">
           <div class="field">
             <label for="login-user-id" data-i18n="userIdLabel">사용자 ID (ERP 사번 또는 글로벌 이메일)</label>
-            <input id="login-user-id" name="userId" type="text" data-i18n-placeholder="userIdPlaceholder" placeholder="예: 000303 또는 partner@company.com" autocomplete="username" required>
+            <input id="login-user-id" name="userId" type="text" data-i18n-placeholder="userIdPlaceholder" placeholder="예: 000000 또는 partner@company.com" autocomplete="username" required>
           </div>
           <div class="field">
             <label for="login-password" data-i18n="passwordLabel">비밀번호</label>
@@ -293,12 +293,12 @@
       <div id="admin-panel-erp" class="admin-panel">
         <div class="admin-card">
           <h3 id="erp-form-title" data-i18n="erpFormTitle">본사 ERP 사번 Google 이메일 연동 · 관리자 지정</h3>
-          <p class="admin-card-desc" data-i18n="erpFormDesc">본사 ERP 사번(예: 000303)과 직원의 Google 이메일을 연결하면, Google 로그인 시 해당 사번의 ERP 서비스 권한이 그대로 적용됩니다. (IT팀·시스템 그룹 사번 및 .env ADMIN_USER_IDS 사번은 자동 관리자 인식)</p>
+          <p class="admin-card-desc" data-i18n="erpFormDesc">본사 ERP 사번(예: 000000)과 직원의 Google 이메일을 연결하면, Google 로그인 시 해당 사번의 ERP 서비스 권한이 그대로 적용됩니다. (IT팀·시스템 그룹 사번 및 .env ADMIN_USER_IDS 사번은 자동 관리자 인식)</p>
           <form id="erp-google-form" class="admin-form">
             <div class="admin-grid-4">
               <div class="field">
                 <label for="erp-link-id" data-i18n="erpIdLabel">본사 ERP 사번 (ID) *</label>
-                <input id="erp-link-id" type="text" placeholder="예: 000303" required>
+                <input id="erp-link-id" type="text" placeholder="예: 000000" required>
               </div>
               <div class="field">
                 <label for="erp-link-email" data-i18n="erpEmailLabel">연동할 Google 이메일 (선택)</label>
@@ -306,7 +306,7 @@
               </div>
               <div class="field">
                 <label for="erp-link-name" data-i18n="erpNameLabel">직원 이름 (선택)</label>
-                <input id="erp-link-name" type="text" placeholder="예: 박용현">
+                <input id="erp-link-name" type="text" placeholder="예: 홍길동">
               </div>
               <div class="field">
                 <label for="erp-link-countries" data-i18n="allowedCountriesLabel">접속 허용 국가</label>

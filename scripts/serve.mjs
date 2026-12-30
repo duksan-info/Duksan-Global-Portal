@@ -676,7 +676,7 @@ function isAdminSessionUser(user, permissions = null) {
   if (!user || !user.userId) return false;
   const cleanId = String(user.userId).trim().toLowerCase();
 
-  // 1) .env의 ADMIN_USER_IDS에 명시된 사번/계정 (예: ADMIN_USER_IDS="000303,000368")
+  // 1) .env의 ADMIN_USER_IDS에 명시된 사번/계정 (예: ADMIN_USER_IDS="000000")
   if (isConfiguredAdminId(cleanId)) {
     if (!cleanId.includes('@') && user.accountType !== 'ERP') return false;
     return true;

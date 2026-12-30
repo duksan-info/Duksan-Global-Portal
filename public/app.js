@@ -755,7 +755,7 @@ function renderErpProfilesTable() {
 
   if (rows.length === 0) {
     erpProfilesTbody.innerHTML =
-      '<tr><td colspan="7" class="admin-empty-cell">연동된 본사 ERP 프로필이 없습니다. 상단 폼에서 ERP 사번(예: 000303)과 Google 이메일을 입력해 저장하세요.</td></tr>';
+      '<tr><td colspan="7" class="admin-empty-cell">연동된 본사 ERP 프로필이 없습니다. 상단 폼에서 ERP 사번(예: 000000)과 Google 이메일을 입력해 저장하세요.</td></tr>';
     return;
   }
 
