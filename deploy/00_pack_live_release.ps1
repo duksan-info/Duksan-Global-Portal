@@ -60,6 +60,13 @@
                 }
             }
 
+            # Windows Server PowerShell 5.1 한글 깨짐 방지를 위해 deploy\*.ps1 에 UTF-8 BOM 강제 적용
+            $Utf8Bom = New-Object System.Text.UTF8Encoding($true)
+            Get-ChildItem -Path (Join-Path $Stage "deploy") -Filter "*.ps1" -File | ForEach-Object {
+                $PsContent = [System.IO.File]::ReadAllText($_.FullName, [System.Text.Encoding]::UTF8)
+                [System.IO.File]::WriteAllText($_.FullName, $PsContent, $Utf8Bom)
+            }
+
             # DUKSAN Portal과 동일한 RS256 SSO 키 시드 포함 (운영서버 최초 설치 시 data\sso-rs256.key.json 이 없을 때만 자동 시드)
             $LocalSsoKey = Join-Path $ProjectRoot "data\sso-rs256.key.json"
             if (Test-Path $LocalSsoKey) {
