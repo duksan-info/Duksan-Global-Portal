@@ -4,7 +4,7 @@ const path = require("node:path");
 const logsDir = path.join(__dirname, "logs");
 try {
   fs.mkdirSync(logsDir, { recursive: true });
-} catch {}
+} catch { }
 
 module.exports = {
   apps: [
@@ -20,7 +20,7 @@ module.exports = {
       env: {
         NODE_ENV: "production",
         HOST: "0.0.0.0",
-        PORT: "3000",
+        PORT: "4173",
       },
       output: path.join(logsDir, "global-portal-out.log"),
       error: path.join(logsDir, "global-portal-error.log"),
