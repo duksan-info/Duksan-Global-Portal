@@ -1,13 +1,13 @@
 <# =============================================================================
    Duksan Global Portal Windows 운영서버 무Git 일상 업데이트 스크립트 (02_deploy_prod_update.ps1)
    - 운영서버에 Git이 없어도 동작합니다!
-   - C:\Duksan-Global-Portal 폴더 안에 복사해 둔 DuksanGlobal-Live-Update.zip (또는 Full.zip)을
+   - C:\DuksanGlobal 폴더 안에 복사해 둔 DuksanGlobal-Live-Update.zip (또는 Full.zip)을
      자동 감지하여 압축 해제 반영하거나, 이미 수동 덮어쓰기된 코드를 검증 후 PM2 재시작합니다.
    - 운영서버의 .env 및 data\(global-auth.sqlite, sso-rs256.key.json)는 100% 안전하게 보존됩니다.
    - 같은 서버(192.168.200.65)의 DUKSAN Portal 프로세스(:3000~:3201)에는 일절 영향이 없습니다.
 
-   실행 방법 (운영서버 C:\Duksan-Global-Portal):
-     1) 개발 PC의 release\DuksanGlobal-Live-Update.zip 을 C:\Duksan-Global-Portal\ 에 붙여넣기
+   실행 방법 (운영서버 C:\DuksanGlobal):
+     1) 개발 PC의 release\DuksanGlobal-Live-Update.zip 을 C:\DuksanGlobal\ 에 붙여넣기
      2) powershell -ExecutionPolicy Bypass -File .\deploy\02_deploy_prod_update.ps1
 ============================================================================= #>
 
@@ -26,10 +26,12 @@ param(
         Split-Path -Parent $PSScriptRoot
     } elseif (Test-Path ".\package.json") {
         (Get-Location).Path
+    } elseif (Test-Path "C:\DuksanGlobal\package.json") {
+        "C:\DuksanGlobal"
     } elseif (Test-Path "C:\Duksan-Global-Portal\package.json") {
         "C:\Duksan-Global-Portal"
     } else {
-        throw "Duksan-Global-Portal 폴더(C:\Duksan-Global-Portal)를 찾을 수 없습니다."
+        throw "DuksanGlobal 폴더(C:\DuksanGlobal)를 찾을 수 없습니다."
     }
 
     Set-Location $ProjectRoot

@@ -109,8 +109,8 @@
         Write-Host ""
         Write-Host "==========================================================" -ForegroundColor Green
         Write-Host "  무Git 라이브 배포 ZIP 2종 생성 완료! ($ReleaseDir)" -ForegroundColor Green
-        Write-Host "  - 최초 서버 구축 시 : DuksanGlobal-Live-Full.zip   (${FullMb} MB) -> C:\Duksan-Global-Portal 에 압축 해제 후 01_setup 실행" -ForegroundColor White
-        Write-Host "  - 일상 업데이트 시  : DuksanGlobal-Live-Update.zip (${UpdateKb} KB) -> C:\Duksan-Global-Portal 안에 붙여넣고 02_deploy 실행" -ForegroundColor White
+        Write-Host "  - 최초 서버 구축 시 : DuksanGlobal-Live-Full.zip   (${FullMb} MB) -> C:\DuksanGlobal 에 압축 해제 후 01_setup 실행" -ForegroundColor White
+        Write-Host "  - 일상 업데이트 시  : DuksanGlobal-Live-Update.zip (${UpdateKb} KB) -> C:\DuksanGlobal 안에 붙여넣고 02_deploy 실행" -ForegroundColor White
         Write-Host "==========================================================" -ForegroundColor Green
     } finally {
         Remove-Item -Path $TempBase -Recurse -Force -ErrorAction SilentlyContinue

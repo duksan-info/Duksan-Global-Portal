@@ -26,11 +26,11 @@ npm run pack:live
 
 ## 2. 운영서버(`192.168.200.65`) 최초 1회 구축
 
-1. 개발 PC의 `release\DuksanGlobal-Live-Full.zip`을 `65`번 서버로 복사하여 **`C:\Duksan-Global-Portal`** 폴더에 압축을 풉니다.
-2. *(선택)* 개발 PC에서 미리 연동해 둔 계정 목록까지 그대로 가져가려면 `E:\DuksanGlobal\data\global-auth.sqlite` 파일을 `C:\Duksan-Global-Portal\data\` 폴더에 복사합니다.
+1. 개발 PC의 `release\DuksanGlobal-Live-Full.zip`을 `65`번 서버로 복사하여 **`C:\DuksanGlobal`** 폴더에 압축을 풉니다.
+2. *(선택)* 개발 PC에서 미리 연동해 둔 계정 목록까지 그대로 가져가려면 `E:\DuksanGlobal\data\global-auth.sqlite` 파일을 `C:\DuksanGlobal\data\` 폴더에 복사합니다.
 3. 운영서버에서 **관리자 권한 PowerShell**을 열고 아래 명령어를 실행합니다.
    ```powershell
-   cd C:\Duksan-Global-Portal
+   cd C:\DuksanGlobal
    powershell -ExecutionPolicy Bypass -File .\deploy\01_setup_windows_prod.ps1
    ```
    - 첫 실행 시 `.env` 파일이 자동 생성되고 메모장이 열립니다. 운영 DB(`DUKSAN`) 비밀번호와 `AUTH_SECRET`(32자 이상 난수)을 입력하고 저장합니다.
@@ -40,10 +40,10 @@ npm run pack:live
 
 ## 3. 일상 코드·화면 업데이트 배포 (무Git 2단계)
 
-1. 개발 PC에서 `npm run pack:live` 실행 후 생성된 초경량 **`release\DuksanGlobal-Live-Update.zip`** 파일을 복사하여, `65`번 서버의 **`C:\Duksan-Global-Portal\` 폴더 안에 그대로 붙여넣습니다.** *(압축을 직접 풀 필요도 없습니다!)*
+1. 개발 PC에서 `npm run pack:live` 실행 후 생성된 초경량 **`release\DuksanGlobal-Live-Update.zip`** 파일을 복사하여, `65`번 서버의 **`C:\DuksanGlobal\` 폴더 안에 그대로 붙여넣습니다.** *(압축을 직접 풀 필요도 없습니다!)*
 2. `65`번 서버 PowerShell에서 아래 명령어를 실행합니다.
    ```powershell
-   cd C:\Duksan-Global-Portal
+   cd C:\DuksanGlobal
    powershell -ExecutionPolicy Bypass -File .\deploy\02_deploy_prod_update.ps1
    ```
    - 스크립트가 폴더 안의 `DuksanGlobal-Live-Update.zip`을 자동 감지하여 **운영 `.env`와 `data\`(계정 DB·SSO 키)는 절대 건드리지 않고** 코드만 덮어쓴 뒤, 구문 검증 → `duksan-global-portal` 재시작 → 헬스체크까지 2초 만에 완료합니다. (적용된 ZIP은 `logs\applied-releases\`로 자동 백업 이동됩니다.)

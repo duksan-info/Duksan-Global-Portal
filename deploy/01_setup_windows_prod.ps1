@@ -5,7 +5,7 @@
    - PM2에서 오직 'duksan-global-portal' 앱만 제어하므로 기존 'duksan-portal-*' 프로세스에 영향 0%
 
    실행 방법 (운영서버 관리자 권한 PowerShell):
-     cd C:\Duksan-Global-Portal
+     cd C:\DuksanGlobal
      powershell -ExecutionPolicy Bypass -File .\deploy\01_setup_windows_prod.ps1
 ============================================================================= #>
 
@@ -19,10 +19,12 @@
         Split-Path -Parent $PSScriptRoot
     } elseif (Test-Path ".\package.json") {
         (Get-Location).Path
+    } elseif (Test-Path "C:\DuksanGlobal\package.json") {
+        "C:\DuksanGlobal"
     } elseif (Test-Path "C:\Duksan-Global-Portal\package.json") {
         "C:\Duksan-Global-Portal"
     } else {
-        throw "Duksan-Global-Portal 폴더를 찾을 수 없습니다. DuksanGlobal-Live-Full.zip 을 C:\Duksan-Global-Portal 에 압축 해제한 뒤 실행해 주세요."
+        throw "DuksanGlobal 폴더(C:\DuksanGlobal)를 찾을 수 없습니다. DuksanGlobal-Live-Full.zip 을 C:\DuksanGlobal 에 압축 해제한 뒤 실행해 주세요."
     }
 
     Set-Location $ProjectRoot
