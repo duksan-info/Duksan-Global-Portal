@@ -1,18 +1,25 @@
-﻿<# =============================================================================
-   Duksan Global Portal Windows 운영서버 일상 업데이트 배포 스크립트 (02_deploy_prod_update.ps1)
-   - origin/main 최신 코드 수신 -> 의존성 변경 시에만 npm ci -> 구문 검증 -> PM2 재기동 -> 헬스체크
-   - 같은 서버(192.168.200.65)에서 실행 중인 DUKSAN Portal 프로세스(:3000~:3201)에는 일절 영향 없음
-   - .env 및 data/(global-auth.sqlite, sso-rs256.key.json) 데이터 100% 보존
+<# =============================================================================
+   Duksan Global Portal Windows 운영서버 무Git 일상 업데이트 스크립트 (02_deploy_prod_update.ps1)
+   - 운영서버에 Git이 없어도 동작합니다!
+   - C:\Duksan-Global-Portal 폴더 안에 복사해 둔 DuksanGlobal-Live-Update.zip (또는 Full.zip)을
+     자동 감지하여 압축 해제 반영하거나, 이미 수동 덮어쓰기된 코드를 검증 후 PM2 재시작합니다.
+   - 운영서버의 .env 및 data\(global-auth.sqlite, sso-rs256.key.json)는 100% 안전하게 보존됩니다.
+   - 같은 서버(192.168.200.65)의 DUKSAN Portal 프로세스(:3000~:3201)에는 일절 영향이 없습니다.
 
    실행 방법 (운영서버 C:\Duksan-Global-Portal):
-     cd C:\Duksan-Global-Portal
-     powershell -ExecutionPolicy Bypass -File .\deploy\02_deploy_prod_update.ps1
+     1) 개발 PC의 release\DuksanGlobal-Live-Update.zip 을 C:\Duksan-Global-Portal\ 에 붙여넣기
+     2) powershell -ExecutionPolicy Bypass -File .\deploy\02_deploy_prod_update.ps1
 ============================================================================= #>
+
+param(
+    [string]$ZipPath = ""
+)
 
 & {
     [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
     $OutputEncoding = [System.Text.Encoding]::UTF8
     $ErrorActionPreference = "Stop"
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
     try { Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force -ErrorAction SilentlyContinue } catch {}
 
     $ProjectRoot = if ($PSScriptRoot) {
@@ -28,7 +35,7 @@
     Set-Location $ProjectRoot
     $StartTime = Get-Date
 
-    # [안전 장치] 개발 PC(DUKSANTEST1)에서 실수로 운영 PM2 배포를 실행하는 것 방지
+    # [안전 장치] 개발 PC(DUKSANTEST1)에서 실수로 실행하는 것 방지
     $EnvFile = Join-Path $ProjectRoot ".env"
     if (-not (Test-Path $EnvFile)) {
         throw "운영 .env 파일이 없습니다. 먼저 .\deploy\01_setup_windows_prod.ps1 를 실행해 초기 구축을 완료해 주세요."
@@ -39,44 +46,69 @@
     }
 
     Write-Host "==========================================================" -ForegroundColor Cyan
-    Write-Host "  Duksan Global Portal 라이브 업데이트 배포 시작" -ForegroundColor Cyan
+    Write-Host "  Duksan Global Portal 라이브 업데이트 배포 시작 (무Git 방식)" -ForegroundColor Cyan
     Write-Host "  경로: $ProjectRoot" -ForegroundColor Cyan
     Write-Host "  시각: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')" -ForegroundColor Cyan
     Write-Host "==========================================================" -ForegroundColor Cyan
 
-    # 1. 최신 코드 수신 (origin/main)
-    Write-Host "[1/4] GitHub 원격 저장소(origin/main) 최신 변경사항 수신 중..." -ForegroundColor Cyan
-    git fetch origin main
-    if ($LASTEXITCODE -ne 0) { throw "git fetch origin main 실패" }
-    git pull --ff-only origin main
-    if ($LASTEXITCODE -ne 0) {
-        throw "git pull --ff-only 실패 (운영서버 내 로컬 파일이 수동 수정되었는지 git status 로 확인해 주세요)"
+    # 1. 배포 ZIP 파일 자동 감지 및 안전 덮어쓰기 (.env, data/ 보호)
+    $ResolvedZip = $null
+    if ($ZipPath -and (Test-Path $ZipPath)) {
+        $ResolvedZip = (Resolve-Path $ZipPath).Path
+    } else {
+        $Candidates = @(
+            (Join-Path $ProjectRoot "DuksanGlobal-Live-Update.zip"),
+            (Join-Path $ProjectRoot "DuksanGlobal-Live-Full.zip")
+        )
+        foreach ($Cand in $Candidates) {
+            if (Test-Path $Cand) {
+                $ResolvedZip = $Cand
+                break
+            }
+        }
     }
 
-    # 2. package-lock.json 변경 시에만 npm ci 수행
-    $LockFile = Join-Path $ProjectRoot "package-lock.json"
-    $LockHashFile = Join-Path $ProjectRoot "node_modules\.duksan-global-lock.sha256"
-    $CurrentHash = if (Test-Path $LockFile) { (Get-FileHash $LockFile -Algorithm SHA256).Hash } else { "" }
-    $SavedHash = if (Test-Path $LockHashFile) { (Get-Content $LockHashFile -Raw).Trim() } else { "" }
+    if ($ResolvedZip) {
+        Write-Host "[1/3] 배포 패키지 감지됨: $(Split-Path -Leaf $ResolvedZip) -> 안전 압축 해제 중..." -ForegroundColor Cyan
+        $ExtractTmp = Join-Path $env:TEMP ("duksan-global-upd-" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
+        New-Item -ItemType Directory -Force -Path $ExtractTmp | Out-Null
+        try {
+            [System.IO.Compression.ZipFile]::ExtractToDirectory($ResolvedZip, $ExtractTmp)
 
-    if (($CurrentHash -ne $SavedHash) -or (-not (Test-Path (Join-Path $ProjectRoot "node_modules\mssql\package.json")))) {
-        Write-Host "[2/4] 패키지 변경 감지 - npm ci --omit=dev 동기화 중..." -ForegroundColor Yellow
-        npm.cmd ci --omit=dev
-        if ($LASTEXITCODE -ne 0) { throw "npm ci 패키지 업데이트 실패" }
-        if ($CurrentHash) {
-            Set-Content -Path $LockHashFile -Value $CurrentHash -Encoding ASCII -NoNewline
+            # .env 및 data/ 폴더는 절대 건드리지 않고 허용된 코드·모듈 항목만 반영
+            $SafeItems = @("public", "scripts", "deploy", "node_modules", "ecosystem.config.cjs", "package.json", "package-lock.json", ".env.production.example", ".env.example")
+            foreach ($Item in $SafeItems) {
+                $Src = Join-Path $ExtractTmp $Item
+                if (Test-Path $Src) {
+                    Copy-Item -Path $Src -Destination (Join-Path $ProjectRoot $Item) -Recurse -Force
+                }
+            }
+
+            # 임시 시드 키 파일이 풀렸다면 제거 (기존 운영 data\sso-rs256.key.json 보존)
+            $SeedKey = Join-Path $ProjectRoot "deploy\.sso-rs256.key.seed.json"
+            if (Test-Path $SeedKey) { Remove-Item $SeedKey -Force -ErrorAction SilentlyContinue }
+
+            # 적용 완료된 ZIP은 logs\applied-releases\ 로 백업 이동 (다음 실행 시 중복 압축해제 방지)
+            $HistoryDir = Join-Path $ProjectRoot "logs\applied-releases"
+            New-Item -ItemType Directory -Force -Path $HistoryDir | Out-Null
+            $Stamp = Get-Date -Format "yyyyMMdd-HHmmss"
+            $ArchivedName = "$Stamp-" + (Split-Path -Leaf $ResolvedZip)
+            Move-Item -Path $ResolvedZip -Destination (Join-Path $HistoryDir $ArchivedName) -Force
+            Write-Host "      패키지 반영 완료 (.env 및 data/ 보존됨, 원본 ZIP -> logs\applied-releases\$ArchivedName)" -ForegroundColor Green
+        } finally {
+            Remove-Item -Path $ExtractTmp -Recurse -Force -ErrorAction SilentlyContinue
         }
     } else {
-        Write-Host "[2/4] package-lock.json 변경 없음 - 패키지 설치 생략" -ForegroundColor Green
+        Write-Host "[1/3] 새 ZIP 파일 없음 -> 현재 폴더에 반영된 코드로 재기동을 진행합니다." -ForegroundColor Yellow
     }
 
-    # 3. 재기동 전 JavaScript 구문 무결성 사전 검증
-    Write-Host "[3/4] JavaScript 구문 무결성 검증(npm run check) 중..." -ForegroundColor Cyan
+    # 2. 재기동 전 JavaScript 구문 무결성 사전 검증
+    Write-Host "[2/3] JavaScript 구문 무결성 검증(npm run check) 중..." -ForegroundColor Cyan
     npm.cmd run check
     if ($LASTEXITCODE -ne 0) { throw "구문 검증 실패로 재기동을 중단합니다." }
 
-    # 4. PM2 프로세스 단독 재시작 및 헬스체크
-    Write-Host "[4/4] PM2(duksan-global-portal :4173) 재시작 및 헬스체크 중..." -ForegroundColor Cyan
+    # 3. PM2 프로세스 단독 재시작 및 헬스체크
+    Write-Host "[3/3] PM2(duksan-global-portal :4173) 재시작 및 헬스체크 중..." -ForegroundColor Cyan
     pm2.cmd startOrRestart ecosystem.config.cjs --only "duksan-global-portal" --update-env
     if ($LASTEXITCODE -ne 0) { throw "PM2 재시작 실패" }
 

@@ -6,4 +6,7 @@ logs/
 .pm2/
 *.log
 data/
+release/
+*.zip
+deploy/.sso-rs256.key.seed.json
 
