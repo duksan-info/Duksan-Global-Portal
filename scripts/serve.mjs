@@ -14,15 +14,14 @@ import { getSsoKeyPair, issueSsoTicket, verifyAndConsumeSsoTicket } from './lib/
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const projectRoot = path.resolve(__dirname, '..');
-const dataDir = path.resolve(projectRoot, process.env.GLOBAL_DATA_DIR || 'data');
 
 dotenv.config({ path: path.join(projectRoot, '.env') });
 
-const globalStore = getGlobalStore(
-  process.env.GLOBAL_AUTH_DB_PATH || path.join(dataDir, 'global-auth.sqlite')
-);
-// 서버 기동 시 RS256 SSO 키페어 초기화
-getSsoKeyPair(dataDir);
+const globalStore = getGlobalStore(process.env.GLOBAL_DATABASE_URL);
+// 서버 기동 시 MSSQL 저장소 기반 RS256 SSO 키페어 캐시 워밍 (로컬 data/ 폴더 불필요)
+getSsoKeyPair(globalStore).catch((err) => {
+  console.warn('[SSO Key] Startup preload deferred:', err?.message || err);
+});
 
 const publicRoot = new URL('../public/', import.meta.url);
 const staticFiles = new Map([
@@ -110,7 +109,7 @@ function checkIpBurstBlocked(ip) {
 
 function parseSqlServerUrl(urlStr) {
   if (!urlStr) throw new Error('DATABASE_URL 환경변수가 설정되어 있지 않습니다.');
-  const hostMatch = urlStr.match(/sqlserver:\/\/([^:;]+)(?::(\d+))?/i);
+  const hostMatch = urlStr.match(/sqlserver:\/\/([^:;,]+)(?:[:,](\d+))?/i);
   const dbMatch = urlStr.match(/database=([^;]+)/i);
   const userMatch = urlStr.match(/user=([^;]+)/i);
   const pwdMatch = urlStr.match(/password=([^;]+)/i);
@@ -176,13 +175,22 @@ async function getDbPool() {
 
 function getErpModeInfo() {
   const connectorUrl = (process.env.ERP_CONNECTOR_URL || '').trim();
+  const gm = (process.env.GLOBAL_DATABASE_URL || '').match(/database=([^;]+)/i);
+  const globalDbName = gm ? gm[1].trim() : null;
+  const isGlobalDev = globalDbName ? /TEST|DEV/i.test(globalDbName) : false;
   if (connectorUrl) {
-    return { mode: 'connector', dbName: 'NCP-CLOUD-GATEWAY', isDev: false, connectorUrl };
+    return {
+      mode: 'connector',
+      dbName: 'NCP-CLOUD-GATEWAY',
+      globalDbName,
+      isDev: isGlobalDev,
+      connectorUrl,
+    };
   }
   const m = (process.env.DATABASE_URL || '').match(/database=([^;]+)/i);
-  const dbName = m ? m[1] : 'CLOUD-AUTH';
-  const isDev = /TEST|DEV/i.test(dbName);
-  return { mode: process.env.DATABASE_URL ? 'direct' : 'cloud-only', dbName, isDev };
+  const dbName = m ? m[1].trim() : globalDbName || 'CLOUD-AUTH';
+  const isDev = /TEST|DEV/i.test(dbName) || isGlobalDev;
+  return { mode: process.env.DATABASE_URL ? 'direct' : 'cloud-only', dbName, globalDbName, isDev };
 }
 
 function getConfiguredUrls() {
@@ -489,7 +497,7 @@ async function loadErpPermissionsDirect(pool, userId) {
 
 async function loadLivePermissionsForUser(sessionUser) {
   if (sessionUser.accountType === 'GLOBAL_STAFF' || sessionUser.accountType === 'PARTNER') {
-    const gUser = globalStore.findGlobalUser(sessionUser.userId);
+    const gUser = await globalStore.findGlobalUser(sessionUser.userId);
     if (!gUser) {
       return { portal: false, bi: false, wms: false, configured: true, mfaEnabled: false };
     }
@@ -505,7 +513,7 @@ async function loadLivePermissionsForUser(sessionUser) {
   }
 
   // ERP 계정 실시간 권한 조회
-  const erpProfile = globalStore.getErpSecurityProfile(sessionUser.userId);
+  const erpProfile = await globalStore.getErpSecurityProfile(sessionUser.userId);
   const mfaEnabled = Boolean(erpProfile?.mfa_enabled);
   const erpInfo = getErpModeInfo();
 
@@ -672,7 +680,7 @@ function isConfiguredAdminId(userId) {
   return configured.includes(cleanId);
 }
 
-function isAdminSessionUser(user, permissions = null) {
+async function isAdminSessionUser(user, permissions = null) {
   if (!user || !user.userId) return false;
   const cleanId = String(user.userId).trim().toLowerCase();
 
@@ -682,9 +690,9 @@ function isAdminSessionUser(user, permissions = null) {
     return true;
   }
 
-  // 2) 본사 ERP 계정인 경우: SQLite 관리자 지정 여부 또는 DUKSAN-Portal의 GRP_IT / GRP_SYSTEM 소속 여부
+  // 2) 본사 ERP 계정인 경우: 글로벌 인증 DB 관리자 지정 여부 또는 DUKSAN-Portal의 GRP_IT / GRP_SYSTEM 소속 여부
   if (user.accountType === 'ERP') {
-    const erpProf = globalStore.getErpSecurityProfile(user.userId);
+    const erpProf = await globalStore.getErpSecurityProfile(user.userId);
     if (erpProf?.is_admin) return true;
     if (permissions?.isErpAdminGroup || user.isErpAdminGroup) return true;
   }
@@ -699,13 +707,13 @@ async function requireAdminSession(req, res) {
     sendJson(res, 401, { ok: false, errorCode: 'UNAUTHENTICATED', error: '로그인이 필요합니다.' });
     return null;
   }
-  if (isAdminSessionUser(session.user)) {
+  if (await isAdminSessionUser(session.user)) {
     return session;
   }
   if (session.user.accountType === 'ERP') {
     try {
       const perms = await loadLivePermissionsForUser(session.user);
-      if (isAdminSessionUser(session.user, perms)) {
+      if (await isAdminSessionUser(session.user, perms)) {
         return session;
       }
     } catch {
@@ -740,12 +748,13 @@ function getGoogleOAuthConfig(req) {
 }
 
 createServer(async (req, res) => {
+  try {
   const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   const pathname = urlObj.pathname;
 
   // --- 0. OIDC / SSO JWKS 공개키 엔드포인트 (하위 시스템 Portal · BI · WMS 검증용) ---
   if (pathname === '/.well-known/jwks.json' && req.method === 'GET') {
-    const { publicJwk } = getSsoKeyPair(dataDir);
+    const { publicJwk } = await getSsoKeyPair(globalStore);
     return sendJson(res, 200, { keys: [publicJwk] });
   }
 
@@ -803,6 +812,7 @@ createServer(async (req, res) => {
         mfaRequired: Boolean(pendingOauthMfa),
         mfaToken: pendingOauthMfa ? cookies[OAUTH_MFA_COOKIE] : null,
         dbName: erpMeta.dbName,
+        globalDbName: erpMeta.globalDbName,
         isDevDb: erpMeta.isDev,
         serverTimeUtc: new Date().toISOString(),
       });
@@ -813,13 +823,14 @@ createServer(async (req, res) => {
       const services = buildAuthorizedServices(permissions);
       return sendJson(res, 200, {
         authenticated: true,
-        isAdmin: isAdminSessionUser(session.user, permissions),
+        isAdmin: await isAdminSessionUser(session.user, permissions),
         googleAuthEnabled: googleCfg.enabled,
         user: session.user,
         permissions,
         services,
         mfaEnabled: Boolean(permissions.mfaEnabled),
         dbName: erpMeta.dbName,
+        globalDbName: erpMeta.globalDbName,
         isDevDb: erpMeta.isDev,
         serverTimeUtc: new Date().toISOString(),
       });
@@ -964,7 +975,7 @@ createServer(async (req, res) => {
       }
 
       if (userInfo.email_verified !== true) {
-        globalStore.recordAudit({
+        await globalStore.recordAudit({
           eventType: 'GOOGLE_LOGIN_FAIL',
           userId: String(userInfo.email || ''),
           accountType: 'GOOGLE',
@@ -982,7 +993,7 @@ createServer(async (req, res) => {
       let totpSecret = null;
 
       // 3-A) 글로벌 계정(GLOBAL_STAFF / PARTNER) 이메일 또는 google_email 매칭 확인
-      const globalAccount = globalStore.findGlobalUserByGoogleEmail(verifiedEmail);
+      const globalAccount = await globalStore.findGlobalUserByGoogleEmail(verifiedEmail);
       if (globalAccount) {
         authUser = {
           userId: globalAccount.user_id,
@@ -999,7 +1010,7 @@ createServer(async (req, res) => {
         totpSecret = globalAccount.totp_secret;
       } else {
         // 3-B) 본사 ERP 보안 프로필에 사전 연동된 Google 이메일 확인
-        const erpProfile = globalStore.findErpProfileByGoogleEmail(verifiedEmail);
+        const erpProfile = await globalStore.findErpProfileByGoogleEmail(verifiedEmail);
         if (erpProfile) {
           authUser = {
             userId: erpProfile.user_id,
@@ -1026,7 +1037,7 @@ createServer(async (req, res) => {
       }
 
       if (!authUser) {
-        globalStore.recordAudit({
+        await globalStore.recordAudit({
           eventType: 'GOOGLE_LOGIN_DENIED',
           userId: verifiedEmail,
           accountType: 'GOOGLE',
@@ -1043,7 +1054,7 @@ createServer(async (req, res) => {
 
       // 4) 국가별 접속 허용 정책 검증
       if (!isCountryAllowed(allowedCountries, clientCountry)) {
-        globalStore.recordAudit({
+        await globalStore.recordAudit({
           eventType: 'COUNTRY_BLOCKED',
           userId: authUser.userId,
           accountType: authUser.accountType,
@@ -1057,7 +1068,7 @@ createServer(async (req, res) => {
       // 5) TOTP 2차 인증(MFA) 활성화 계정이면 OTP 입력 단계로 연결
       if (mfaEnabled && totpSecret) {
         const mfaToken = createMfaChallengeToken(authUser);
-        globalStore.recordAudit({
+        await globalStore.recordAudit({
           eventType: 'MFA_REQUIRED',
           userId: authUser.userId,
           accountType: authUser.accountType,
@@ -1073,7 +1084,7 @@ createServer(async (req, res) => {
 
       // 6) 통합 세션 쿠키 발급 완료
       const { token, ttl } = createSessionToken(authUser);
-      globalStore.recordAudit({
+      await globalStore.recordAudit({
         eventType: 'GOOGLE_LOGIN_OK',
         userId: authUser.userId,
         accountType: authUser.accountType,
@@ -1136,11 +1147,11 @@ createServer(async (req, res) => {
       let totpSecret = null;
 
       // 4-1) 클라우드 비ERP 글로벌 계정(해외 현지 직원 · 해외 바이어) 우선 확인
-      const globalAccount = globalStore.findGlobalUser(userId);
+      const globalAccount = await globalStore.findGlobalUser(userId);
       if (globalAccount) {
         if (!verifyPassword(password, globalAccount.password_hash)) {
           recordFail(compositeLockKey);
-          globalStore.recordAudit({
+          await globalStore.recordAudit({
             eventType: 'LOGIN_FAIL',
             userId,
             accountType: globalAccount.account_type,
@@ -1178,7 +1189,7 @@ createServer(async (req, res) => {
         const erpResult = await authenticateErpAccount(userId, password);
         if (!erpResult) {
           recordFail(compositeLockKey);
-          globalStore.recordAudit({
+          await globalStore.recordAudit({
             eventType: 'LOGIN_FAIL',
             userId,
             accountType: 'ERP',
@@ -1195,7 +1206,7 @@ createServer(async (req, res) => {
         authUser = erpResult.user;
         permissions = erpResult.permissions;
 
-        const erpSec = globalStore.getErpSecurityProfile(authUser.userId);
+        const erpSec = await globalStore.getErpSecurityProfile(authUser.userId);
         if (erpSec) {
           allowedCountries = erpSec.allowed_countries || '*';
           mfaEnabled = Boolean(erpSec.mfa_enabled);
@@ -1205,7 +1216,7 @@ createServer(async (req, res) => {
 
       // 4-3) 국가별 접속 허용 정책 검증
       if (!isCountryAllowed(allowedCountries, clientCountry)) {
-        globalStore.recordAudit({
+        await globalStore.recordAudit({
           eventType: 'COUNTRY_BLOCKED',
           userId: authUser.userId,
           accountType: authUser.accountType,
@@ -1225,7 +1236,7 @@ createServer(async (req, res) => {
       // 4-4) TOTP 2차 인증(MFA) 활성화 계정이면 2단계 OTP 챌린지 반환
       if (mfaEnabled && totpSecret) {
         const mfaToken = createMfaChallengeToken(authUser);
-        globalStore.recordAudit({
+        await globalStore.recordAudit({
           eventType: 'MFA_REQUIRED',
           userId: authUser.userId,
           accountType: authUser.accountType,
@@ -1244,7 +1255,7 @@ createServer(async (req, res) => {
       const { token, ttl } = createSessionToken(authUser);
       const erpMeta = getErpModeInfo();
 
-      globalStore.recordAudit({
+      await globalStore.recordAudit({
         eventType: 'LOGIN_OK',
         userId: authUser.userId,
         accountType: authUser.accountType,
@@ -1258,13 +1269,14 @@ createServer(async (req, res) => {
         {
           ok: true,
           mfaRequired: false,
-          isAdmin: isAdminSessionUser(authUser, permissions),
+          isAdmin: await isAdminSessionUser(authUser, permissions),
           googleAuthEnabled: getGoogleOAuthConfig(req).enabled,
           user: authUser,
           permissions,
           services,
           mfaEnabled: false,
           dbName: erpMeta.dbName,
+          globalDbName: erpMeta.globalDbName,
           isDevDb: erpMeta.isDev,
           serverTimeUtc: new Date().toISOString(),
         },
@@ -1312,12 +1324,12 @@ createServer(async (req, res) => {
 
     const totpSecret =
       authUser.accountType === 'ERP'
-        ? globalStore.getErpSecurityProfile(authUser.userId)?.totp_secret
-        : globalStore.findGlobalUser(authUser.userId)?.totp_secret;
+        ? (await globalStore.getErpSecurityProfile(authUser.userId))?.totp_secret
+        : (await globalStore.findGlobalUser(authUser.userId))?.totp_secret;
 
     if (!verifyTotp(totpSecret, body.otpCode)) {
       recordFail(lockKey);
-      globalStore.recordAudit({
+      await globalStore.recordAudit({
         eventType: 'MFA_FAIL',
         userId: authUser.userId,
         accountType: authUser.accountType,
@@ -1337,7 +1349,7 @@ createServer(async (req, res) => {
     const { token, ttl } = createSessionToken(authUser);
     const erpMeta = getErpModeInfo();
 
-    globalStore.recordAudit({
+    await globalStore.recordAudit({
       eventType: 'MFA_OK',
       userId: authUser.userId,
       accountType: authUser.accountType,
@@ -1350,13 +1362,14 @@ createServer(async (req, res) => {
       200,
       {
         ok: true,
-        isAdmin: isAdminSessionUser(authUser, permissions),
+        isAdmin: await isAdminSessionUser(authUser, permissions),
         googleAuthEnabled: getGoogleOAuthConfig(req).enabled,
         user: authUser,
         permissions,
         services,
         mfaEnabled: true,
         dbName: erpMeta.dbName,
+        globalDbName: erpMeta.globalDbName,
         isDevDb: erpMeta.isDev,
         serverTimeUtc: new Date().toISOString(),
       },
@@ -1402,7 +1415,7 @@ createServer(async (req, res) => {
     }
 
     if (body.disable === true) {
-      globalStore.saveUserTotp({
+      await globalStore.saveUserTotp({
         userId: session.user.userId,
         accountType: session.user.accountType || 'ERP',
         totpSecret: null,
@@ -1419,7 +1432,7 @@ createServer(async (req, res) => {
       return sendJson(res, 400, { ok: false, errorCode: 'INVALID_OTP', error: '인증 코드가 일치하지 않습니다.' });
     }
 
-    globalStore.saveUserTotp({
+    await globalStore.saveUserTotp({
       userId: session.user.userId,
       accountType: session.user.accountType || 'ERP',
       totpSecret: setupPayload.secret,
@@ -1456,8 +1469,8 @@ createServer(async (req, res) => {
     const urls = getConfiguredUrls();
     const erpMeta = getErpModeInfo();
     const baseTarget = new URL(urls[serviceKey]);
-    const sso = issueSsoTicket({
-      dataDir,
+    const sso = await issueSsoTicket({
+      globalStore,
       issuer: SSO_ISSUER,
       audience: serviceKey,
       user: session.user,
@@ -1474,7 +1487,7 @@ createServer(async (req, res) => {
     baseTarget.searchParams.set('sso_ticket', sso.ticket);
     baseTarget.searchParams.set('lang', lang);
 
-    globalStore.recordAudit({
+    await globalStore.recordAudit({
       eventType: 'SSO_LAUNCH',
       userId: session.user.userId,
       accountType: session.user.accountType,
@@ -1499,8 +1512,8 @@ createServer(async (req, res) => {
     } catch {
       return sendJson(res, 400, { ok: false, error: 'Invalid JSON' });
     }
-    const result = verifyAndConsumeSsoTicket({
-      dataDir,
+    const result = await verifyAndConsumeSsoTicket({
+      globalStore,
       ticket: body.ticket,
       expectedAudience: body.service ? String(body.service).toLowerCase() : undefined,
       consume: true,
@@ -1516,15 +1529,20 @@ createServer(async (req, res) => {
     const adminSession = await requireAdminSession(req, res);
     if (!adminSession) return;
     const googleCfg = getGoogleOAuthConfig(req);
+    const [erpProfiles, globalUsers, auditLogs] = await Promise.all([
+      globalStore.listErpSecurityProfiles(),
+      globalStore.listGlobalUsers(),
+      globalStore.listRecentAuditLogs(80),
+    ]);
     return sendJson(res, 200, {
       ok: true,
       googleOAuth: {
         enabled: googleCfg.enabled,
         redirectUri: googleCfg.redirectUri,
       },
-      erpProfiles: globalStore.listErpSecurityProfiles(),
-      globalUsers: globalStore.listGlobalUsers(),
-      auditLogs: globalStore.listRecentAuditLogs(80),
+      erpProfiles,
+      globalUsers,
+      auditLogs,
     });
   }
 
@@ -1555,7 +1573,7 @@ createServer(async (req, res) => {
     }
 
     try {
-      globalStore.linkErpGoogleEmail({
+      await globalStore.linkErpGoogleEmail({
         userId,
         googleEmail: action === 'unlink' ? null : googleEmail || null,
         userName: body.userName ? String(body.userName).trim() : undefined,
@@ -1567,7 +1585,7 @@ createServer(async (req, res) => {
         isAdmin: body.isAdmin !== undefined ? Boolean(body.isAdmin) : undefined,
       });
 
-      globalStore.recordAudit({
+      await globalStore.recordAudit({
         eventType: action === 'unlink' ? 'ADMIN_ERP_GOOGLE_UNLINK' : 'ADMIN_ERP_PROFILE_SAVE',
         userId,
         accountType: 'ERP',
@@ -1579,10 +1597,14 @@ createServer(async (req, res) => {
             : `email=${googleEmail || '-'}, isAdmin=${body.isAdmin ? 1 : 0}, by=${adminSession.user.userId}`,
       });
 
+      const [erpProfiles, auditLogs] = await Promise.all([
+        globalStore.listErpSecurityProfiles(),
+        globalStore.listRecentAuditLogs(80),
+      ]);
       return sendJson(res, 200, {
         ok: true,
-        erpProfiles: globalStore.listErpSecurityProfiles(),
-        auditLogs: globalStore.listRecentAuditLogs(80),
+        erpProfiles,
+        auditLogs,
       });
     } catch (err) {
       return sendJson(res, 400, {
@@ -1613,8 +1635,8 @@ createServer(async (req, res) => {
     try {
       if (action === 'toggle_active') {
         const nextActive = Boolean(body.isActive);
-        globalStore.setGlobalUserActive(userId, nextActive);
-        globalStore.recordAudit({
+        await globalStore.setGlobalUserActive(userId, nextActive);
+        await globalStore.recordAudit({
           eventType: 'ADMIN_GLOBAL_USER_STATUS',
           userId,
           accountType: 'GLOBAL',
@@ -1623,8 +1645,8 @@ createServer(async (req, res) => {
           detail: `isActive=${nextActive ? 1 : 0}, by=${adminSession.user.userId}`,
         });
       } else if (action === 'delete') {
-        globalStore.deleteGlobalUser(userId);
-        globalStore.recordAudit({
+        await globalStore.deleteGlobalUser(userId);
+        await globalStore.recordAudit({
           eventType: 'ADMIN_GLOBAL_USER_DELETE',
           userId,
           accountType: 'GLOBAL',
@@ -1650,7 +1672,7 @@ createServer(async (req, res) => {
           });
         }
 
-        globalStore.upsertGlobalUser({
+        await globalStore.upsertGlobalUser({
           userId,
           password: body.password ? String(body.password) : undefined,
           googleEmail: googleEmailRaw || null,
@@ -1670,7 +1692,7 @@ createServer(async (req, res) => {
           remark: body.remark ? String(body.remark).trim() : null,
         });
 
-        globalStore.recordAudit({
+        await globalStore.recordAudit({
           eventType: 'ADMIN_GLOBAL_USER_UPSERT',
           userId,
           accountType: body.accountType === 'PARTNER' ? 'PARTNER' : 'GLOBAL_STAFF',
@@ -1680,10 +1702,14 @@ createServer(async (req, res) => {
         });
       }
 
+      const [globalUsers, auditLogs] = await Promise.all([
+        globalStore.listGlobalUsers(),
+        globalStore.listRecentAuditLogs(80),
+      ]);
       return sendJson(res, 200, {
         ok: true,
-        globalUsers: globalStore.listGlobalUsers(),
-        auditLogs: globalStore.listRecentAuditLogs(80),
+        globalUsers,
+        auditLogs,
       });
     } catch (err) {
       return sendJson(res, 400, {
@@ -1711,13 +1737,13 @@ createServer(async (req, res) => {
       return sendJson(res, 400, { ok: false, error: '계정 ID가 필요합니다.' });
     }
 
-    globalStore.saveUserTotp({
+    await globalStore.saveUserTotp({
       userId,
       accountType,
       totpSecret: null,
       mfaEnabled: false,
     });
-    globalStore.recordAudit({
+    await globalStore.recordAudit({
       eventType: 'ADMIN_MFA_RESET',
       userId,
       accountType,
@@ -1726,11 +1752,16 @@ createServer(async (req, res) => {
       detail: `by=${adminSession.user.userId}`,
     });
 
+    const [erpProfiles, globalUsers, auditLogs] = await Promise.all([
+      globalStore.listErpSecurityProfiles(),
+      globalStore.listGlobalUsers(),
+      globalStore.listRecentAuditLogs(80),
+    ]);
     return sendJson(res, 200, {
       ok: true,
-      erpProfiles: globalStore.listErpSecurityProfiles(),
-      globalUsers: globalStore.listGlobalUsers(),
-      auditLogs: globalStore.listRecentAuditLogs(80),
+      erpProfiles,
+      globalUsers,
+      auditLogs,
     });
   }
 
@@ -1778,10 +1809,20 @@ createServer(async (req, res) => {
     res.writeHead(500);
     res.end('Unable to load page');
   }
+  } catch (unhandledErr) {
+    console.error('[HTTP Server] Unhandled error:', unhandledErr?.message || unhandledErr);
+    if (!res.headersSent) {
+      sendJson(res, 500, {
+        ok: false,
+        errorCode: unhandledErr?.code || 'INTERNAL_SERVER_ERROR',
+        error: '서버 처리 중 오류가 발생했습니다.',
+      });
+    }
+  }
 }).listen(PORT, HOST, () => {
   const erpMeta = getErpModeInfo();
   const urls = getConfiguredUrls();
   console.log(
-    `Duksan Global Portal v2 listening: http://${HOST === '0.0.0.0' ? '127.0.0.1' : HOST}:${PORT} (MODE=${erpMeta.mode}, DB=${erpMeta.dbName}, PORTAL=${urls.portal})`
+    `Duksan Global Portal v2 listening: http://${HOST === '0.0.0.0' ? '127.0.0.1' : HOST}:${PORT} (MODE=${erpMeta.mode}, ERP_DB=${erpMeta.dbName}, AUTH_DB=${erpMeta.globalDbName || 'UNSET'}, PORTAL=${urls.portal})`
   );
 });

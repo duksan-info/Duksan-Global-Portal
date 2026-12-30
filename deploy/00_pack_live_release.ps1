@@ -4,7 +4,7 @@
    - 실행 시 release\ 폴더(Git 추적 제외)에 아래 2개 파일을 자동 생성합니다:
      1) DuksanGlobal-Live-Full.zip   : 최초 1회 서버 구축용 (node_modules + SSO 서명키 시드 포함, npm install 불필요)
      2) DuksanGlobal-Live-Update.zip : 일상 코드/화면 업데이트용 (~50KB 초경량, RDP 복사·붙여넣기 즉시 반영)
-   - 운영서버의 .env 및 data\global-auth.sqlite 가 덮어써지지 않도록 패키지에서 자동 제외됩니다.
+   - 운영서버의 .env 가 덮어써지지 않도록 패키지에서 자동 제외됩니다.
 
    실행 방법 (개발 PC E:\DuksanGlobal):
      npm run pack:live
@@ -41,8 +41,8 @@
     New-Item -ItemType Directory -Force -Path $StageFull | Out-Null
 
     try {
-        # 2. 공통 코드 파일 스테이징 (.env, .git, data/global-auth.sqlite 절대 제외!)
-        Write-Host "[2/4] 배포 대상 코드 및 스크립트 수집 중 (.env / 계정 DB 제외)..." -ForegroundColor Cyan
+        # 2. 공통 코드 파일 스테이징 (.env, .git, data/ 폴더 절대 제외!)
+        Write-Host "[2/4] 배포 대상 코드 및 스크립트 수집 중 (.env / data 제외)..." -ForegroundColor Cyan
         $IncludeDirs = @("public", "scripts", "deploy")
         $IncludeFiles = @("ecosystem.config.cjs", "package.json", "package-lock.json", ".env.production.example", ".env.example")
 
@@ -65,12 +65,6 @@
             Get-ChildItem -Path (Join-Path $Stage "deploy") -Filter "*.ps1" -File | ForEach-Object {
                 $PsContent = [System.IO.File]::ReadAllText($_.FullName, [System.Text.Encoding]::UTF8)
                 [System.IO.File]::WriteAllText($_.FullName, $PsContent, $Utf8Bom)
-            }
-
-            # DUKSAN Portal과 동일한 RS256 SSO 키 시드 포함 (운영서버 최초 설치 시 data\sso-rs256.key.json 이 없을 때만 자동 시드)
-            $LocalSsoKey = Join-Path $ProjectRoot "data\sso-rs256.key.json"
-            if (Test-Path $LocalSsoKey) {
-                Copy-Item -Path $LocalSsoKey -Destination (Join-Path $Stage "deploy\.sso-rs256.key.seed.json") -Force
             }
 
             # 빌드 메타데이터 기록

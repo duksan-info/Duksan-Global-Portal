@@ -1,9 +1,9 @@
-<# =============================================================================
+﻿<# =============================================================================
    Duksan Global Portal Windows 운영서버 무Git 일상 업데이트 스크립트 (02_deploy_prod_update.ps1)
    - 운영서버에 Git이 없어도 동작합니다!
    - C:\DuksanGlobal 폴더 안에 복사해 둔 DuksanGlobal-Live-Update.zip (또는 Full.zip)을
      자동 감지하여 압축 해제 반영하거나, 이미 수동 덮어쓰기된 코드를 검증 후 PM2 재시작합니다.
-   - 운영서버의 .env 및 data\(global-auth.sqlite, sso-rs256.key.json)는 100% 안전하게 보존됩니다.
+   - 운영서버의 .env 설정은 100% 안전하게 보존됩니다. (인증 데이터 및 SSO 서명키는 MSSQL DB 중앙 보관)
    - 같은 서버(192.168.200.65)의 DUKSAN Portal 프로세스(:3000~:3201)에는 일절 영향이 없습니다.
 
    실행 방법 (운영서버 C:\DuksanGlobal):
@@ -37,14 +37,17 @@ param(
     Set-Location $ProjectRoot
     $StartTime = Get-Date
 
-    # [안전 장치] 개발 PC(DUKSANTEST1)에서 실수로 실행하는 것 방지
+    # [안전 장치] 개발 PC(DUKSANTEST1 / DuksanGlobalDev)에서 실수로 실행하는 것 방지
     $EnvFile = Join-Path $ProjectRoot ".env"
     if (-not (Test-Path $EnvFile)) {
         throw "운영 .env 파일이 없습니다. 먼저 .\deploy\01_setup_windows_prod.ps1 를 실행해 초기 구축을 완료해 주세요."
     }
     $EnvRaw = Get-Content $EnvFile -Raw
-    if ($EnvRaw -match "DUKSANTEST") {
-        throw "[안전 차단] 개발 DB(DUKSANTEST) 환경이 감지되었습니다! 이 스크립트는 Windows 운영서버 전용입니다."
+    if ($EnvRaw -match "DUKSANTEST|DuksanGlobalDev") {
+        throw "[안전 차단] 개발 DB(DUKSANTEST / DuksanGlobalDev) 환경이 감지되었습니다! 이 스크립트는 Windows 운영서버 전용입니다."
+    }
+    if ($EnvRaw -notmatch "(?m)^\s*GLOBAL_DATABASE_URL\s*=") {
+        throw "[필수 환경변수 누락] 운영 .env 파일에 GLOBAL_DATABASE_URL 설정이 없습니다. .env.production.example 을 참고해 GLOBAL_DATABASE_URL(database=DuksanGlobal;user=DuksanGlobalPass;...)을 추가한 뒤 다시 실행해 주세요."
     }
 
     Write-Host "==========================================================" -ForegroundColor Cyan
@@ -112,10 +115,6 @@ param(
                 $NestedPath = Join-Path $ProjectRoot $Nested
                 if (Test-Path $NestedPath) { Remove-Item $NestedPath -Recurse -Force -ErrorAction SilentlyContinue }
             }
-
-            # 임시 시드 키 파일이 풀렸다면 제거 (기존 운영 data\sso-rs256.key.json 보존)
-            $SeedKey = Join-Path $ProjectRoot "deploy\.sso-rs256.key.seed.json"
-            if (Test-Path $SeedKey) { Remove-Item $SeedKey -Force -ErrorAction SilentlyContinue }
 
             # 적용 완료된 ZIP은 logs\applied-releases\ 로 백업 이동 (다음 실행 시 중복 압축해제 방지)
             $HistoryDir = Join-Path $ProjectRoot "logs\applied-releases"

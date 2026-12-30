@@ -16,7 +16,7 @@
 | **2. 중국·태국·글로벌 망** | **중국 본토(GFW)** 및 **태국** 등 다국가 무장애 접속 | **NCP 한국(`KR`) 리전** 배치(중국 `30~55ms`, 태국 `70~95ms`, 중국 ICP 비안 불필요) + **Google·차단 외부 CDN 0개** + 표준 `TCP 443(HTTP/2)` 및 오프라인 TOTP / 이메일 OTP |
 | **3. 공식 도메인** | **`duksan.kr`, `duksan.co.kr`** 활용 | `global.duksan.kr`(통합 로그인) 및 `portal` · `bi` · `wms.duksan.kr` 체계 일원화 (NCP Global DNS & Certificate Manager 무료 SSL 연동) |
 | **4. 클라우드 ↔ 방화벽 분리** | **외부 로그인은 NCP 클라우드**, **업무 시스템은 사내 방화벽 내** 운영 | 사내 방화벽 외부 인바운드 포트 **0개** 유지, NCP VPC ↔ 사내 방화벽(`192.168.200.63` 사내 커넥터) 간 **NCP IPsec VPN 또는 아웃바운드 mTLS 전용 암호화 터널**만 연결 |
-| **5. 클라우드 벤더** | **Naver Cloud Platform (NCP)** | NCP VPC, ALB(Application Load Balancer), ACG(방화벽), Certificate Manager, Server(Node.js v24 + PM2 + 내장 SQLite/Cloud DB) 구성 |
+| **5. 클라우드 벤더** | **Naver Cloud Platform (NCP)** | NCP VPC, ALB(Application Load Balancer), ACG(방화벽), Certificate Manager, Server(Node.js LTS + PM2 + MSSQL `DuksanGlobal` 인증 DB) 구성 |
 | **6. 다국어(i18n)** | **한국어(`KO`) · 영어(`EN`) · 중국어 간체(`ZH`) · 태국어(`TH`)** | 외부 웹폰트 없이 중국·태국 현지 OS에서도 깨지지 않는 시스템 네이티브 폰트 스택 + 브라우저 언어 자동 감지 + 상단 4개 국어 즉시 전환 및 `KST`/현지 시간 동시 표시 |
 
 ---
@@ -89,7 +89,7 @@ flowchart LR
 1. **클라우드 통합 게이트웨이 서버 ([scripts/serve.mjs](./scripts/serve.mjs)):**
    - **하이브리드 인증 엔진:**
      - `ERP` 계정: `ERP_CONNECTOR_URL` 설정 시 사내 커넥터 API로 위임 검증(클라우드에 ERP DB 접속 문자열 불필요), 로컬 개발 환경에서는 기존 `DATABASE_URL` 직접 검증도 하위 호환 지원.
-     - `GLOBAL_STAFF`(해외 현지 직원) & `PARTNER`(해외 바이어): Node.js v24 내장 SQLite(`data/global-auth.sqlite`) 기반 자체 계정 디렉터리(`scrypt` 암호화 해시, `partnerCustSeq` 거래처 매핑, `allowedCountries` 국가 제한) 지원.
+     - `GLOBAL_STAFF`(해외 현지 직원) & `PARTNER`(해외 바이어): MSSQL 글로벌 인증 DB(`DuksanGlobal` / 개발 `DuksanGlobalDev`, 로그인 `DuksanGlobalPass`) 기반 자체 계정 디렉터리(`scrypt` 암호화 해시, `partnerCustSeq` 거래처 매핑, `allowedCountries` 국가 제한) 지원.
    - **RFC 6238 표준 TOTP 2차 인증(MFA):** 외부 패키지나 Google 서버 통신 없이 중국·태국 어디서나 오프라인 동작하는 6자리 OTP 검증 내장.
    - **표준 `RS256` SSO 티켓 & Forward Auth 수문장:**
      - `POST /api/sso/ticket`: 하위 시스템(`portal`, `bi`, `wms`) 이동용 30초 유효 일회용 `RS256` 서명 JWT 발급 (`lang`, `accountType`, `empSeq`, `partnerCustSeq` 포함).

@@ -6,7 +6,7 @@
 - **운영 서버 IP:** `192.168.200.65`
 - **`DuksanGlobal` 포트:** **`4173`** (`http://192.168.200.65:4173`, 도메인 연결 시 `https://global.duksan.kr`)
 - **`DUKSAN Portal` 포트 (기존 운영 유지):** `3000`(사용자), `3001`(관리자), `3100~3201`(Blue-Green 슬롯) — **상호 포트·쿠키·PM2 앱 충돌 0%**
-- **운영 서버 필수 프로그램:** **Node.js v22.5.0 이상 LTS** (`Git` 설치 불필요, 최초 설치 ZIP에 `node_modules` 및 `SSO 서명키`까지 모두 포함)
+- **운영 서버 필수 프로그램:** **Node.js v20 이상 LTS** (`Git` 설치 불필요, 최초 설치 ZIP에 `node_modules` 및 `SSO 서명키`까지 모두 포함)
 
 ---
 
@@ -27,13 +27,13 @@ npm run pack:live
 ## 2. 운영서버(`192.168.200.65`) 최초 1회 구축
 
 1. 개발 PC의 `release\DuksanGlobal-Live-Full.zip`을 `65`번 서버로 복사하여 **`C:\DuksanGlobal`** 폴더에 압축을 풉니다.
-2. *(선택)* 개발 PC에서 미리 연동해 둔 계정 목록까지 그대로 가져가려면 `E:\DuksanGlobal\data\global-auth.sqlite` 파일을 `C:\DuksanGlobal\data\` 폴더에 복사합니다.
+2. 글로벌 인증 계정(`global_users`, `erp_security_profiles`, `access_audit_logs`)은 MSSQL `DuksanGlobal` DB(`220.88.54.76:21433`, 로그인 ID `DuksanGlobalPass`)에 중앙 저장되므로 별도 SQLite 파일 복사가 필요하지 않습니다.
 3. 운영서버에서 **관리자 권한 PowerShell**을 열고 아래 명령어를 실행합니다.
    ```powershell
    cd C:\DuksanGlobal
    powershell -ExecutionPolicy Bypass -File .\deploy\01_setup_windows_prod.ps1
    ```
-   - 첫 실행 시 `.env` 파일이 자동 생성되고 메모장이 열립니다. 운영 DB(`DUKSAN`) 비밀번호와 `AUTH_SECRET`(32자 이상 난수)을 입력하고 저장합니다.
+   - 첫 실행 시 `.env` 파일이 자동 생성되고 메모장이 열립니다. 운영 ERP DB(`DUKSAN`), 글로벌 인증 DB(`DuksanGlobal` / `DuksanGlobalPass`) 비밀번호와 `AUTH_SECRET`(32자 이상 난수)을 입력하고 저장합니다.
    - 같은 명령어를 한 번 더 실행하면 **SSO 서명키 자동 설치 → PM2(`duksan-global-portal :4173`) 단독 기동 → 헬스체크 → 방화벽(`TCP 4173`) 등록**까지 한 번에 완료됩니다.
 
 ---

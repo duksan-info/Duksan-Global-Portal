@@ -56,8 +56,8 @@
 ## 4. Naver Cloud 게이트웨이 VM 구축 (`global.duksan.kr`)
 
 1. **필수 런타임 설치 (Ubuntu 24.04 LTS 권장):**
-   - **Node.js v22.5 이상 (v24 LTS 권장 — 내장 `node:sqlite` 사용)**, `git`, `pm2`, `nginx`
-2. **NCP 게이트웨이 `.env` 설정 (사내 `DATABASE_URL` 없음!):**
+   - **Node.js v20 이상 (v22/v24 LTS 권장 — MSSQL `GLOBAL_DATABASE_URL` 연동)**, `git`, `pm2`, `nginx`
+2. **NCP 게이트웨이 `.env` 설정 (사내 ERP `DATABASE_URL` 분리!):**
    ```env
    NODE_ENV=production
    HOST=127.0.0.1
@@ -65,6 +65,7 @@
 
    ERP_CONNECTOR_URL="http://192.168.200.63:4180"
    ERP_CONNECTOR_SECRET="<사내 커넥터와 동일한 64자 랜덤 시크릿>"
+   GLOBAL_DATABASE_URL="sqlserver://220.88.54.76:21433;database=DuksanGlobal;user=DuksanGlobalPass;password=<비밀번호>;encrypt=true;trustServerCertificate=true"
 
    AUTH_SECRET="<운영 전용 64자 랜덤 시크릿>"
    SSO_ISSUER="https://global.duksan.kr"

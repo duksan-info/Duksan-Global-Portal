@@ -34,38 +34,22 @@
     Write-Host "  경로: $ProjectRoot (포트: 4173)" -ForegroundColor Cyan
     Write-Host "==========================================================" -ForegroundColor Cyan
 
-    # 1. Node.js (>= 22.5.0, 내장 node:sqlite 필수) 확인 (Git 설치 불필요!)
+    # 1. Node.js (>= 20.0.0 LTS, MSSQL 커넥션 풀 기반) 확인 (Git 설치 불필요!)
     if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
-        throw "Node.js(v22.5.0 이상 LTS)가 설치되어 있지 않습니다. https://nodejs.org 에서 설치해 주세요."
+        throw "Node.js(v20.0.0 이상 LTS)가 설치되어 있지 않습니다. https://nodejs.org 에서 설치해 주세요."
     }
     $NodeVerRaw = (node -v).Trim().TrimStart('v')
     $VerParts = $NodeVerRaw.Split('.')
     $Major = [int]$VerParts[0]
-    $Minor = if ($VerParts.Length -gt 1) { [int]$VerParts[1] } else { 0 }
-    if (($Major -lt 22) -or ($Major -eq 22 -and $Minor -lt 5)) {
-        throw "현재 Node.js 버전(v$NodeVerRaw)이 낮습니다. 내장 SQLite(node:sqlite) 지원을 위해 Node.js v22.5.0 이상(권장 v22 LTS 또는 v24)이 필요합니다."
+    if ($Major -lt 20) {
+        throw "현재 Node.js 버전(v$NodeVerRaw)이 낮습니다. Node.js v20 LTS 이상(권장 v22/v24 LTS)이 필요합니다."
     }
     Write-Host "[1/7] Node v$NodeVerRaw 확인 완료 (Git 설치 불필요)" -ForegroundColor Green
 
-    # 2. data / logs 폴더 및 SSO RS256 서명키 자동 시드
-    $DataDir = Join-Path $ProjectRoot "data"
+    # 2. logs 폴더 생성 (계정 및 SSO RS256 서명키는 MSSQL DuksanGlobal DB에서 중앙 관리)
     $LogsDir = Join-Path $ProjectRoot "logs"
-    New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
     New-Item -ItemType Directory -Force -Path $LogsDir | Out-Null
-
-    $SsoKeyFile = Join-Path $DataDir "sso-rs256.key.json"
-    $SeedKeyFile = Join-Path $ProjectRoot "deploy\.sso-rs256.key.seed.json"
-    if (-not (Test-Path $SsoKeyFile) -and (Test-Path $SeedKeyFile)) {
-        Copy-Item -Path $SeedKeyFile -Destination $SsoKeyFile -Force
-        Write-Host "[2/7] DUKSAN Portal 호환 SSO RS256 서명키 자동 설치 완료" -ForegroundColor Green
-    } elseif (Test-Path $SsoKeyFile) {
-        Write-Host "[2/7] 기존 SSO RS256 서명키 확인 완료" -ForegroundColor Green
-    } else {
-        Write-Host "[알림] SSO 서명키 시드가 없어 최초 기동 시 신규 키가 생성됩니다." -ForegroundColor Yellow
-    }
-    if (Test-Path $SeedKeyFile) {
-        Remove-Item -Path $SeedKeyFile -Force -ErrorAction SilentlyContinue
-    }
+    Write-Host "[2/7] 로그 디렉터리 준비 완료 (인증 계정 및 SSO 서명키는 MSSQL 중앙 관리)" -ForegroundColor Green
 
     # 3. 운영 .env 파일 확인 및 안전 검증
     $EnvPath = Join-Path $ProjectRoot ".env"
@@ -78,16 +62,17 @@
         Copy-Item $TemplatePath $EnvPath
         Write-Host ""
         Write-Host "[필수 설정] .env 파일이 생성되었습니다: $EnvPath" -ForegroundColor Yellow
-        Write-Host "  1) DATABASE_URL 의 <DB_PASSWORD> 를 실제 운영 DB(DUKSAN) 비밀번호로 수정" -ForegroundColor Yellow
-        Write-Host "  2) AUTH_SECRET 을 32자 이상 운영 전용 시크릿 문자열로 수정" -ForegroundColor Yellow
+        Write-Host "  1) DATABASE_URL 의 <DB_PASSWORD> 를 실제 운영 ERP DB(DUKSAN) 비밀번호로 수정" -ForegroundColor Yellow
+        Write-Host "  2) GLOBAL_DATABASE_URL 의 <GLOBAL_DB_PASSWORD> 를 글로벌 인증 DB(DuksanGlobal / DuksanGlobalPass) 비밀번호로 수정" -ForegroundColor Yellow
+        Write-Host "  3) AUTH_SECRET 을 32자 이상 운영 전용 시크릿 문자열로 수정" -ForegroundColor Yellow
         Write-Host "  저장 후 이 스크립트를 한 번 더 실행해 주세요." -ForegroundColor Yellow
         notepad $EnvPath
         return
     }
 
     $EnvRaw = Get-Content $EnvPath -Raw
-    if ($EnvRaw -match "<DB_PASSWORD>" -or $EnvRaw -match "CHANGE_THIS_TO_A_STRONG") {
-        throw ".env 파일에 아직 템플릿 기본값(<DB_PASSWORD> 또는 CHANGE_THIS_TO_A_STRONG...)이 남아 있습니다. 실제 운영 값으로 수정 후 다시 실행해 주세요."
+    if ($EnvRaw -match "<DB_PASSWORD>" -or $EnvRaw -match "<GLOBAL_DB_PASSWORD>" -or $EnvRaw -match "CHANGE_THIS_TO_A_STRONG") {
+        throw ".env 파일에 아직 템플릿 기본값(<DB_PASSWORD>, <GLOBAL_DB_PASSWORD> 또는 CHANGE_THIS_TO_A_STRONG...)이 남아 있습니다. 실제 운영 값으로 수정 후 다시 실행해 주세요."
     }
     Write-Host "[3/7] 운영 .env 설정 파일 확인 완료" -ForegroundColor Green
 

@@ -26,7 +26,7 @@ if (!CONNECTOR_SECRET || CONNECTOR_SECRET.length < 24) {
 
 function parseSqlServerUrl(urlStr) {
   if (!urlStr) throw new Error('사내 커넥터에는 DATABASE_URL 설정이 필요합니다.');
-  const hostMatch = urlStr.match(/sqlserver:\/\/([^:;]+)(?::(\d+))?/i);
+  const hostMatch = urlStr.match(/sqlserver:\/\/([^:;,]+)(?:[:,](\d+))?/i);
   const dbMatch = urlStr.match(/database=([^;]+)/i);
   const userMatch = urlStr.match(/user=([^;]+)/i);
   const pwdMatch = urlStr.match(/password=([^;]+)/i);

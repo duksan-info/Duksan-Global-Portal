@@ -1,17 +1,18 @@
 {
   "name": "duksan-global-portal",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=22.5.0"
+    "node": ">=20.0.0"
   },
   "scripts": {
     "dev": "node scripts/serve.mjs",
     "start": "node scripts/serve.mjs",
     "connector": "node scripts/onprem-erp-connector.mjs",
     "user:manage": "node scripts/manage-global-user.mjs",
-    "check": "node --check public/i18n.js && node --check public/app.js && node --check public/config.js && node --check scripts/lib/global-store.mjs && node --check scripts/lib/sso-jwt.mjs && node --check scripts/lib/totp.mjs && node --check scripts/serve.mjs && node --check scripts/onprem-erp-connector.mjs && node --check scripts/manage-global-user.mjs",
+    "db:migrate-sqlite": "node scripts/migrate-sqlite-to-mssql.mjs",
+    "check": "node --check public/i18n.js && node --check public/app.js && node --check public/config.js && node --check scripts/lib/global-store.mjs && node --check scripts/lib/sso-jwt.mjs && node --check scripts/lib/totp.mjs && node --check scripts/serve.mjs && node --check scripts/onprem-erp-connector.mjs && node --check scripts/manage-global-user.mjs && node --check scripts/migrate-sqlite-to-mssql.mjs",
     "pack:live": "powershell -ExecutionPolicy Bypass -File ./deploy/00_pack_live_release.ps1",
     "prod:setup": "powershell -ExecutionPolicy Bypass -File ./deploy/01_setup_windows_prod.ps1",
     "prod:deploy": "powershell -ExecutionPolicy Bypass -File ./deploy/02_deploy_prod_update.ps1",

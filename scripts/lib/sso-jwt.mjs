@@ -6,8 +6,6 @@ import {
   generateKeyPairSync,
   randomUUID,
 } from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
 
 let cachedKeys = null;
 const consumedTickets = new Map();
@@ -19,65 +17,60 @@ function cleanupConsumedTickets() {
   }
 }
 
-export function getSsoKeyPair(dataDir) {
+function buildCachedKeyBundle(kid, privateKeyPem) {
+  const privateKey = createPrivateKey(privateKeyPem);
+  const publicKey = createPublicKey(privateKey);
+  const jwk = publicKey.export({ format: 'jwk' });
+  return {
+    kid,
+    privateKey,
+    publicKey,
+    publicJwk: { ...jwk, alg: 'RS256', use: 'sig', kid },
+  };
+}
+
+export async function getSsoKeyPair(globalStore) {
   if (cachedKeys) return cachedKeys;
 
   const envPriv = process.env.SSO_PRIVATE_KEY_PEM;
   if (envPriv) {
-    const privateKey = createPrivateKey(envPriv.replace(/\\n/g, '\n'));
-    const publicKey = createPublicKey(privateKey);
-    const jwk = publicKey.export({ format: 'jwk' });
-    cachedKeys = {
-      kid: process.env.SSO_KEY_ID || 'duksan-global-rs256-env',
-      privateKey,
-      publicKey,
-      publicJwk: { ...jwk, alg: 'RS256', use: 'sig', kid: process.env.SSO_KEY_ID || 'duksan-global-rs256-env' },
-    };
+    const kid = process.env.SSO_KEY_ID || 'duksan-global-rs256-env';
+    cachedKeys = buildCachedKeyBundle(kid, envPriv.replace(/\\n/g, '\n'));
     return cachedKeys;
   }
 
-  fs.mkdirSync(dataDir, { recursive: true });
-  const keyFile = path.join(dataDir, 'sso-rs256.key.json');
+  if (!globalStore) {
+    throw new Error('SSO 키 로드를 위한 globalStore 인스턴스가 필요합니다.');
+  }
 
-  if (fs.existsSync(keyFile)) {
-    const stored = JSON.parse(fs.readFileSync(keyFile, 'utf8'));
-    const privateKey = createPrivateKey(stored.privateKeyPem);
-    const publicKey = createPublicKey(privateKey);
-    const jwk = publicKey.export({ format: 'jwk' });
-    cachedKeys = {
-      kid: stored.kid,
-      privateKey,
-      publicKey,
-      publicJwk: { ...jwk, alg: 'RS256', use: 'sig', kid: stored.kid },
-    };
+  const stored = await globalStore.getActiveSsoSigningKey();
+  if (stored) {
+    cachedKeys = buildCachedKeyBundle(stored.kid, stored.private_key_pem);
     return cachedKeys;
   }
 
   const { privateKey, publicKey } = generateKeyPairSync('rsa', {
     modulusLength: 2048,
   });
-  const kid = `duksan-rs256-${randomUUID().slice(0, 8)}`;
+  const generatedKid = `duksan-rs256-${randomUUID().slice(0, 8)}`;
   const privateKeyPem = privateKey.export({ type: 'pkcs8', format: 'pem' });
   const publicKeyPem = publicKey.export({ type: 'spki', format: 'pem' });
 
-  fs.writeFileSync(
-    keyFile,
-    JSON.stringify({ kid, privateKeyPem, publicKeyPem, createdAt: new Date().toISOString() }, null, 2),
-    { mode: 0o600 }
-  );
+  const persisted = await globalStore.saveSsoSigningKey({
+    kid: generatedKid,
+    privateKeyPem,
+    publicKeyPem,
+  });
 
-  const jwk = publicKey.export({ format: 'jwk' });
-  cachedKeys = {
-    kid,
-    privateKey,
-    publicKey,
-    publicJwk: { ...jwk, alg: 'RS256', use: 'sig', kid },
-  };
+  cachedKeys = buildCachedKeyBundle(
+    persisted?.kid || generatedKid,
+    persisted?.private_key_pem || privateKeyPem
+  );
   return cachedKeys;
 }
 
-export function issueSsoTicket({
-  dataDir,
+export async function issueSsoTicket({
+  globalStore,
   issuer,
   audience,
   user,
@@ -86,7 +79,7 @@ export function issueSsoTicket({
   lang = 'ko',
   ttlSeconds = 60,
 }) {
-  const { kid, privateKey } = getSsoKeyPair(dataDir);
+  const { kid, privateKey } = await getSsoKeyPair(globalStore);
   const nowSec = Math.floor(Date.now() / 1000);
   const header = { alg: 'RS256', typ: 'JWT', kid };
   const payload = {
@@ -129,13 +122,18 @@ export function issueSsoTicket({
   };
 }
 
-export function verifyAndConsumeSsoTicket({ dataDir, ticket, expectedAudience, consume = true }) {
+export async function verifyAndConsumeSsoTicket({
+  globalStore,
+  ticket,
+  expectedAudience,
+  consume = true,
+}) {
   cleanupConsumedTickets();
   const parts = String(ticket || '').split('.');
   if (parts.length !== 3) return { valid: false, reason: 'MALFORMED_TOKEN' };
 
   const [encodedHeader, encodedPayload, signature] = parts;
-  const { publicKey } = getSsoKeyPair(dataDir);
+  const { publicKey } = await getSsoKeyPair(globalStore);
 
   const verifier = createVerify('RSA-SHA256');
   verifier.update(`${encodedHeader}.${encodedPayload}`);
