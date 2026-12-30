@@ -77,13 +77,40 @@ param(
         try {
             [System.IO.Compression.ZipFile]::ExtractToDirectory($ResolvedZip, $ExtractTmp)
 
-            # .env 및 data/ 폴더는 절대 건드리지 않고 허용된 코드·모듈 항목만 반영
-            $SafeItems = @("public", "scripts", "deploy", "node_modules", "ecosystem.config.cjs", "package.json", "package-lock.json", ".env.production.example", ".env.example")
-            foreach ($Item in $SafeItems) {
-                $Src = Join-Path $ExtractTmp $Item
-                if (Test-Path $Src) {
-                    Copy-Item -Path $Src -Destination (Join-Path $ProjectRoot $Item) -Recurse -Force
+            # .env 및 data/ 폴더는 절대 건드리지 않고 허용된 디렉터리·파일만 정확히 제자리에 덮어쓰기
+            # (PowerShell Copy-Item의 기존 폴더 내부 중첩 복사 public\public 버그 방지를 위해 robocopy 사용)
+            $SafeDirsMir = @("public", "scripts")
+            foreach ($DirName in $SafeDirsMir) {
+                $SrcDir = Join-Path $ExtractTmp $DirName
+                if (Test-Path $SrcDir) {
+                    $DstDir = Join-Path $ProjectRoot $DirName
+                    $null = robocopy $SrcDir $DstDir /MIR /NFL /NDL /NJH /NJS /NC /NS /NP
+                    if ($LASTEXITCODE -ge 8) { throw "$DirName 폴더 동기화 실패 (robocopy exit $LASTEXITCODE)" }
                 }
+            }
+
+            $SafeDirsCopy = @("deploy", "node_modules")
+            foreach ($DirName in $SafeDirsCopy) {
+                $SrcDir = Join-Path $ExtractTmp $DirName
+                if (Test-Path $SrcDir) {
+                    $DstDir = Join-Path $ProjectRoot $DirName
+                    $null = robocopy $SrcDir $DstDir /E /NFL /NDL /NJH /NJS /NC /NS /NP
+                    if ($LASTEXITCODE -ge 8) { throw "$DirName 폴더 복사 실패 (robocopy exit $LASTEXITCODE)" }
+                }
+            }
+
+            $SafeFiles = @("ecosystem.config.cjs", "package.json", "package-lock.json", ".env.production.example", ".env.example")
+            foreach ($FileName in $SafeFiles) {
+                $SrcFile = Join-Path $ExtractTmp $FileName
+                if (Test-Path $SrcFile) {
+                    Copy-Item -Path $SrcFile -Destination (Join-Path $ProjectRoot $FileName) -Force
+                }
+            }
+
+            # 이전 버전 Copy-Item으로 중첩 생성되었을 수 있는 폴더 자동 정리
+            foreach ($Nested in @("public\public", "scripts\scripts", "deploy\deploy")) {
+                $NestedPath = Join-Path $ProjectRoot $Nested
+                if (Test-Path $NestedPath) { Remove-Item $NestedPath -Recurse -Force -ErrorAction SilentlyContinue }
             }
 
             # 임시 시드 키 파일이 풀렸다면 제거 (기존 운영 data\sso-rs256.key.json 보존)
