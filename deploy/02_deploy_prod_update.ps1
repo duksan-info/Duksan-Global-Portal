@@ -1,4 +1,4 @@
-<# =============================================================================
+﻿<# =============================================================================
    Duksan Global Portal Windows 운영서버 무Git 일상 업데이트 스크립트 (02_deploy_prod_update.ps1)
    - 운영서버에 Git이 없어도 동작합니다!
    - C:\DuksanGlobal 폴더 안에 복사해 둔 DuksanGlobal-Live-Update.zip (또는 Full.zip)을
@@ -43,10 +43,11 @@ param(
         throw "운영 .env 파일이 없습니다. 먼저 .\deploy\01_setup_windows_prod.ps1 를 실행해 초기 구축을 완료해 주세요."
     }
     $EnvRaw = Get-Content $EnvFile -Raw
-    if ($EnvRaw -match "DUKSANTEST|DuksanGlobalDev") {
-        throw "[안전 차단] 개발 DB(DUKSANTEST / DuksanGlobalDev) 환경이 감지되었습니다! 이 스크립트는 Windows 운영서버 전용입니다."
+    $EnvActiveLines = ($EnvRaw -split "`r?`n" | Where-Object { $_ -notmatch "^\s*#" }) -join "`n"
+    if ($EnvActiveLines -match "(?i)database\s*=\s*(DUKSANTEST|DuksanGlobalDev)") {
+        throw "[안전 차단] 개발 DB(DUKSANTEST / DuksanGlobalDev) 환경이 감지되었습니다! 운영 .env 의 DATABASE_URL / GLOBAL_DATABASE_URL 값을 운영 DB(DUKSAN / DuksanGlobal)로 변경해 주세요."
     }
-    if ($EnvRaw -notmatch "(?m)^\s*GLOBAL_DATABASE_URL\s*=") {
+    if ($EnvActiveLines -notmatch "(?m)^\s*GLOBAL_DATABASE_URL\s*=") {
         throw "[필수 환경변수 누락] 운영 .env 파일에 GLOBAL_DATABASE_URL 설정이 없습니다. .env.production.example 을 참고해 GLOBAL_DATABASE_URL(database=DuksanGlobal;user=DuksanGlobalPass;...)을 추가한 뒤 다시 실행해 주세요."
     }
 
