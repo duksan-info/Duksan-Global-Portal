@@ -20,7 +20,7 @@ module.exports = {
       env: {
         NODE_ENV: "production",
         HOST: "0.0.0.0",
-        PORT: "4173",
+        PORT: "4000",
       },
       output: path.join(logsDir, "global-portal-out.log"),
       error: path.join(logsDir, "global-portal-error.log"),

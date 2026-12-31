@@ -40,7 +40,7 @@ const mimeTypes = {
   svg: 'image/svg+xml',
 };
 
-const PORT = Number(process.env.PORT || 4173);
+const PORT = Number(process.env.PORT || 4000);
 const HOST = process.env.HOST || '0.0.0.0';
 const SESSION_COOKIE = 'duksan_global_session';
 const GOOGLE_OAUTH_COOKIE = 'duksan_google_oauth';

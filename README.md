@@ -30,7 +30,7 @@ Node.js(경량 HTTP 서버), Vanilla JS/HTML/CSS, `mssql`(영림원 K-System ERP
 
 ```mermaid
 flowchart LR
-    User["사내 사용자 / VPN 사용자"] --> Global["Duksan Global Portal\n로컬 :4173 / 운영 192.168.200.63"]
+    User["사내 사용자 / VPN 사용자"] --> Global["Duksan Global Portal\n로컬 :4000 / 운영 192.168.200.65:4000"]
 
     subgraph AUTH ["ERP 인증 & 실시간 권한 조회"]
         SP[("EXEC dbo.DuksanBI_USER\n(ERP 계정 검증)")]
@@ -65,7 +65,7 @@ flowchart LR
 ### 1. 로컬 개발 / 테스트용 `.env` (현재 적용 기준)
 ```env
 HOST=0.0.0.0
-PORT=4173
+PORT=4000
 
 # 개발 DB(DUKSANTEST1) 연결 — 화면 상단에 '개발 DB' 배지 자동 표시
 DATABASE_URL="sqlserver://<DB_HOST>:<DB_PORT>;database=DUKSANTEST1;user=<DB_USER>;password=<DB_PASSWORD>;encrypt=true;trustServerCertificate=true"
@@ -131,7 +131,7 @@ pnpm install
 # 2) .env 생성 (.env.example 복사 후 DUKSANTEST1 접속정보 입력)
 copy .env.example .env
 
-# 3) 로컬 서버 실행 (기본 포트 4173 -> http://127.0.0.1:4173)
+# 3) 로컬 서버 실행 (기본 포트 4000 -> http://127.0.0.1:4000)
 node scripts/serve.mjs
 
 # 4) JavaScript 구문 무결성 검증

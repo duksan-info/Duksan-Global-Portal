@@ -1,7 +1,7 @@
 <# =============================================================================
    Duksan Global Portal Windows 운영서버 최초 1회 구축 스크립트 (01_setup_windows_prod.ps1)
    - 운영서버에 Git을 설치할 필요가 없습니다! (DuksanGlobal-Live-Full.zip 압축 해제 후 실행)
-   - DUKSAN Portal 라이브 서버(192.168.200.65) 공존 운영 지원 (:4173 포트 사용, :3000~:3201 무간섭)
+   - DUKSAN Portal 라이브 서버(192.168.200.65) 공존 운영 지원 (:4000 포트 사용, :3000~:3201 무간섭)
    - PM2에서 오직 'duksan-global-portal' 앱만 제어하므로 기존 'duksan-portal-*' 프로세스에 영향 0%
 
    실행 방법 (운영서버 관리자 권한 PowerShell):
@@ -31,7 +31,7 @@
 
     Write-Host "==========================================================" -ForegroundColor Cyan
     Write-Host "  Duksan Global Portal Windows 운영서버 초기 구축 (무Git 방식)" -ForegroundColor Cyan
-    Write-Host "  경로: $ProjectRoot (포트: 4173)" -ForegroundColor Cyan
+    Write-Host "  경로: $ProjectRoot (포트: 4000)" -ForegroundColor Cyan
     Write-Host "==========================================================" -ForegroundColor Cyan
 
     # 1. Node.js (>= 20.0.0 LTS, MSSQL 커넥션 풀 기반) 확인 (Git 설치 불필요!)
@@ -85,11 +85,11 @@
 
     try { pm2.cmd stop duksan-global-portal 2>$null | Out-Null; Start-Sleep -Seconds 1 } catch {}
 
-    $Busy4173 = @(Get-NetTCPConnection -State Listen -LocalPort 4173 -ErrorAction SilentlyContinue)
-    if ($Busy4173.Count -gt 0) {
-        $Pid4173 = $Busy4173[0].OwningProcess
-        $PName = (Get-Process -Id $Pid4173 -ErrorAction SilentlyContinue).ProcessName
-        throw "포트 4173을 다른 프로세스($PName, PID $Pid4173)가 사용 중입니다. 종료 후 다시 실행해 주세요."
+    $Busy4000 = @(Get-NetTCPConnection -State Listen -LocalPort 4000 -ErrorAction SilentlyContinue)
+    if ($Busy4000.Count -gt 0) {
+        $Pid4000 = $Busy4000[0].OwningProcess
+        $PName = (Get-Process -Id $Pid4000 -ErrorAction SilentlyContinue).ProcessName
+        throw "포트 4000을 다른 프로세스($PName, PID $Pid4000)가 사용 중입니다. 종료 후 다시 실행해 주세요."
     }
 
     if (-not (Test-Path (Join-Path $ProjectRoot "node_modules\mssql\package.json"))) {
@@ -104,17 +104,17 @@
     if ($LASTEXITCODE -ne 0) { throw "JavaScript 구문 무결성 검증(npm run check) 실패" }
 
     # 5. PM2 기동 (기존 duksan-portal-* 프로세스는 전혀 건드리지 않음)
-    Write-Host "[5/7] PM2(duksan-global-portal :4173) 기동 중..." -ForegroundColor Cyan
+    Write-Host "[5/7] PM2(duksan-global-portal :4000) 기동 중..." -ForegroundColor Cyan
     pm2.cmd startOrRestart ecosystem.config.cjs --only "duksan-global-portal" --update-env
     if ($LASTEXITCODE -ne 0) { throw "PM2 기동 실패" }
 
-    # 6. 로컬 헬스체크 검증 (:4173)
-    Write-Host "[6/7] 서비스 응답 헬스체크(http://127.0.0.1:4173/api/auth/me) 확인 중..." -ForegroundColor Cyan
+    # 6. 로컬 헬스체크 검증 (:4000)
+    Write-Host "[6/7] 서비스 응답 헬스체크(http://127.0.0.1:4000/api/auth/me) 확인 중..." -ForegroundColor Cyan
     $Healthy = $false
     for ($i = 1; $i -le 15; $i++) {
         Start-Sleep -Seconds 1
         try {
-            $Res = Invoke-RestMethod -Uri "http://127.0.0.1:4173/api/auth/me" -TimeoutSec 3
+            $Res = Invoke-RestMethod -Uri "http://127.0.0.1:4000/api/auth/me" -TimeoutSec 3
             if ($null -ne $Res.authenticated) {
                 $Healthy = $true
                 Write-Host "      헬스체크 정상 응답 확인 (DB=$($Res.dbName), GoogleOAuth=$($Res.googleAuthEnabled))" -ForegroundColor Green
@@ -124,18 +124,18 @@
     }
     if (-not $Healthy) {
         pm2.cmd logs duksan-global-portal --lines 30 --nostream
-        throw "포트 4173 헬스체크에 실패했습니다. 위 PM2 로그를 확인해 주세요."
+        throw "포트 4000 헬스체크에 실패했습니다. 위 PM2 로그를 확인해 주세요."
     }
 
     pm2.cmd save
     if ($LASTEXITCODE -ne 0) { throw "pm2 save 실패" }
 
-    # 7. Windows 방화벽(4173) 및 부팅 자동 복구 스케줄러 등록
+    # 7. Windows 방화벽(4000) 및 부팅 자동 복구 스케줄러 등록
     $IsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
     if ($IsAdmin) {
-        Write-Host "[7/7] Windows 방화벽 인바운드(TCP 4173) 및 부팅 자동 시작 점검 중..." -ForegroundColor Cyan
-        if (-not (Get-NetFirewallRule -DisplayName "Duksan Global Portal (4173)" -ErrorAction SilentlyContinue)) {
-            New-NetFirewallRule -DisplayName "Duksan Global Portal (4173)" -Direction Inbound -Protocol TCP -LocalPort 4173 -Action Allow | Out-Null
+        Write-Host "[7/7] Windows 방화벽 인바운드(TCP 4000) 및 부팅 자동 시작 점검 중..." -ForegroundColor Cyan
+        if (-not (Get-NetFirewallRule -DisplayName "Duksan Global Portal (4000)" -ErrorAction SilentlyContinue)) {
+            New-NetFirewallRule -DisplayName "Duksan Global Portal (4000)" -Direction Inbound -Protocol TCP -LocalPort 4000 -Action Allow | Out-Null
         }
 
         $ExistingPortalTask = Get-ScheduledTask -TaskName "DUKSAN-Portal-PM2-Resurrect" -ErrorAction SilentlyContinue
@@ -152,7 +152,7 @@
             $TaskSettings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
             Register-ScheduledTask -TaskName "Duksan-Global-PM2-Resurrect" -Action $Action -Trigger $Trigger -Principal $TaskPrincipal -Settings $TaskSettings -Force | Out-Null
         }
-        Write-Host "[7/7] 방화벽(4173) 및 재부팅 자동 복구 구성 완료" -ForegroundColor Green
+        Write-Host "[7/7] 방화벽(4000) 및 재부팅 자동 복구 구성 완료" -ForegroundColor Green
     } else {
         Write-Host "[참고] 관리자 권한 PowerShell이 아니므로 방화벽 규칙 자동 등록은 건너뛰었습니다." -ForegroundColor Yellow
     }
@@ -160,7 +160,7 @@
     Write-Host ""
     pm2.cmd status
     Write-Host "==========================================================" -ForegroundColor Green
-    Write-Host "  Duksan Global Portal 초기 구축 및 기동 완료! (:4173)" -ForegroundColor Green
-    Write-Host "  - 사내 접속 확인: http://192.168.200.65:4173" -ForegroundColor White
+    Write-Host "  Duksan Global Portal 초기 구축 및 기동 완료! (:4000)" -ForegroundColor Green
+    Write-Host "  - 사내 접속 확인: http://192.168.200.65:4000" -ForegroundColor White
     Write-Host "==========================================================" -ForegroundColor Green
 }

@@ -71,7 +71,7 @@
             $Meta = @{
                 builtAt = (Get-Date -Format "yyyy-MM-dd HH:mm:ss K")
                 version = "2.1.0"
-                port    = 4173
+                port    = 4000
             } | ConvertTo-Json
             Set-Content -Path (Join-Path $Stage "deploy\release-manifest.json") -Value $Meta -Encoding UTF8
         }

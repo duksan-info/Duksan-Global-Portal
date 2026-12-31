@@ -1,4 +1,4 @@
-﻿<# =============================================================================
+<# =============================================================================
    Duksan Global Portal Windows 운영서버 무Git 일상 업데이트 스크립트 (02_deploy_prod_update.ps1)
    - 운영서버에 Git이 없어도 동작합니다!
    - C:\DuksanGlobal 폴더 안에 복사해 둔 DuksanGlobal-Live-Update.zip (또는 Full.zip)을
@@ -48,6 +48,13 @@ param(
     }
     if ($EnvRaw -notmatch "(?m)^\s*GLOBAL_DATABASE_URL\s*=") {
         throw "[필수 환경변수 누락] 운영 .env 파일에 GLOBAL_DATABASE_URL 설정이 없습니다. .env.production.example 을 참고해 GLOBAL_DATABASE_URL(database=DuksanGlobal;user=DuksanGlobalPass;...)을 추가한 뒤 다시 실행해 주세요."
+    }
+
+    # 기존 PORT=4173 설정이 남아 있으면 PORT=4000 으로 자동 마이그레이션
+    if ($EnvRaw -match "(?m)^\s*PORT\s*=\s*4173\s*$") {
+        $UpdatedEnv = [regex]::Replace($EnvRaw, "(?m)^\s*PORT\s*=\s*4173\s*$", "PORT=4000")
+        [System.IO.File]::WriteAllText($EnvFile, $UpdatedEnv, (New-Object System.Text.UTF8Encoding($false)))
+        Write-Host "[알림] 운영 .env 의 PORT 설정을 4173 -> 4000 으로 자동 업데이트했습니다." -ForegroundColor Yellow
     }
 
     Write-Host "==========================================================" -ForegroundColor Cyan
@@ -136,7 +143,7 @@ param(
     if ($LASTEXITCODE -ne 0) { throw "구문 검증 실패로 재기동을 중단합니다." }
 
     # 3. PM2 프로세스 단독 재시작 및 헬스체크
-    Write-Host "[3/3] PM2(duksan-global-portal :4173) 재시작 및 헬스체크 중..." -ForegroundColor Cyan
+    Write-Host "[3/3] PM2(duksan-global-portal :4000) 재시작 및 헬스체크 중..." -ForegroundColor Cyan
     pm2.cmd startOrRestart ecosystem.config.cjs --only "duksan-global-portal" --update-env
     if ($LASTEXITCODE -ne 0) { throw "PM2 재시작 실패" }
 
@@ -144,7 +151,7 @@ param(
     for ($i = 1; $i -le 15; $i++) {
         Start-Sleep -Seconds 1
         try {
-            $Res = Invoke-RestMethod -Uri "http://127.0.0.1:4173/api/auth/me" -TimeoutSec 3
+            $Res = Invoke-RestMethod -Uri "http://127.0.0.1:4000/api/auth/me" -TimeoutSec 3
             if ($null -ne $Res.authenticated) {
                 $Healthy = $true
                 Write-Host "      헬스체크 정상 응답 확인 (DB=$($Res.dbName), GoogleOAuth=$($Res.googleAuthEnabled))" -ForegroundColor Green
@@ -154,7 +161,19 @@ param(
     }
     if (-not $Healthy) {
         pm2.cmd logs duksan-global-portal --lines 30 --nostream
-        throw "포트 4173 헬스체크에 실패했습니다. 위 PM2 로그를 확인해 주세요."
+        throw "포트 4000 헬스체크에 실패했습니다. 위 PM2 로그를 확인해 주세요."
+    }
+
+    # 관리자 권한 실행 시 Windows 방화벽 인바운드(TCP 4000) 자동 등록
+    $IsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    if ($IsAdmin) {
+        if (-not (Get-NetFirewallRule -DisplayName "Duksan Global Portal (4000)" -ErrorAction SilentlyContinue)) {
+            New-NetFirewallRule -DisplayName "Duksan Global Portal (4000)" -Direction Inbound -Protocol TCP -LocalPort 4000 -Action Allow | Out-Null
+            Write-Host "      Windows 방화벽 인바운드 규칙(TCP 4000) 자동 등록 완료" -ForegroundColor Green
+        }
+    } elseif (-not (Get-NetFirewallRule -DisplayName "Duksan Global Portal (4000)" -ErrorAction SilentlyContinue)) {
+        Write-Host "[참고] Windows 방화벽에 TCP 4000 인바운드 규칙이 아직 없습니다. 외부 PC 접속 시 관리자 PowerShell에서 아래 명령을 1회 실행하세요:" -ForegroundColor Yellow
+        Write-Host '      New-NetFirewallRule -DisplayName "Duksan Global Portal (4000)" -Direction Inbound -Protocol TCP -LocalPort 4000 -Action Allow' -ForegroundColor Yellow
     }
 
     pm2.cmd save | Out-Null
@@ -164,6 +183,6 @@ param(
     pm2.cmd status
     Write-Host "==========================================================" -ForegroundColor Green
     Write-Host "  Duksan Global Portal 라이브 업데이트 완료! (${ElapsedSec}초)" -ForegroundColor Green
-    Write-Host "  - 접속 확인: http://192.168.200.65:4173" -ForegroundColor White
+    Write-Host "  - 접속 확인: http://192.168.200.65:4000" -ForegroundColor White
     Write-Host "==========================================================" -ForegroundColor Green
 }

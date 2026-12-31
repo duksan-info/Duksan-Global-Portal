@@ -4,7 +4,7 @@
 
 ### 운영(LIVE) 서버 포트 및 공존 구성
 - **운영 서버 IP:** `192.168.200.65`
-- **`DuksanGlobal` 포트:** **`4173`** (`http://192.168.200.65:4173`, 도메인 연결 시 `https://global.duksan.kr`)
+- **`DuksanGlobal` 포트:** **`4000`** (`http://192.168.200.65:4000`, 도메인 연결 시 `https://global.duksan.kr`)
 - **`DUKSAN Portal` 포트 (기존 운영 유지):** `3000`(사용자), `3001`(관리자), `3100~3201`(Blue-Green 슬롯) — **상호 포트·쿠키·PM2 앱 충돌 0%**
 - **운영 서버 필수 프로그램:** **Node.js v20 이상 LTS** (`Git` 설치 불필요, 최초 설치 ZIP에 `node_modules` 및 `SSO 서명키`까지 모두 포함)
 
@@ -34,7 +34,7 @@ npm run pack:live
    powershell -ExecutionPolicy Bypass -File .\deploy\01_setup_windows_prod.ps1
    ```
    - 첫 실행 시 `.env` 파일이 자동 생성되고 메모장이 열립니다. 운영 ERP DB(`DUKSAN`), 글로벌 인증 DB(`DuksanGlobal` / `DuksanGlobalPass`) 비밀번호와 `AUTH_SECRET`(32자 이상 난수)을 입력하고 저장합니다.
-   - 같은 명령어를 한 번 더 실행하면 **SSO 서명키 자동 설치 → PM2(`duksan-global-portal :4173`) 단독 기동 → 헬스체크 → 방화벽(`TCP 4173`) 등록**까지 한 번에 완료됩니다.
+   - 같은 명령어를 한 번 더 실행하면 **PM2(`duksan-global-portal :4000`) 단독 기동 → 헬스체크 → 방화벽(`TCP 4000`) 등록**까지 한 번에 완료됩니다.
 
 ---
 
